@@ -209,19 +209,7 @@
 
         <!-- Mindmap Canvas -->
         <div class="flex-1 w-full h-full relative overflow-hidden bg-slate-50/50">
-        <!-- Mindmap Quick Floating Toolbar -->
-        <div id="mmQuickToolbar" class="hidden absolute z-30 bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-2xl shadow-xl p-1 flex items-center space-x-1 transition-all">
-            <button id="btnMmEditNode" class="px-2.5 py-1 text-slate-700 hover:text-indigo-600 hover:bg-indigo-50 rounded-xl text-xs font-bold flex items-center space-x-1">
-                <i class="fa-solid fa-pen text-[10px]"></i><span>編集</span>
-            </button>
-            <button id="btnMmAddChildNode" class="px-2.5 py-1 text-indigo-600 hover:bg-indigo-50 rounded-xl text-xs font-bold flex items-center space-x-1">
-                <i class="fa-solid fa-plus text-[10px]"></i><span>子タスク</span>
-            </button>
-            <button id="btnMmDeleteNode" class="px-2 py-1 text-rose-500 hover:bg-rose-50 rounded-xl text-xs font-bold">
-                <i class="fa-solid fa-trash-can text-[10px]"></i>
-            </button>
-        </div>
-            <svg id="markmapSvg" class="w-full h-full cursor-grab active:cursor-grabbing"></svg>
+            <svg id="markmapSvg" class="w-full h-full block"></svg>
         </div>
     </div>
 
@@ -433,25 +421,7 @@
         </div>
     </div>
 
-        <!-- 👆 長押し (Long Press) クイックメニュー -->
-    <div id="longPressMenuModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4">
-        <div id="longPressMenuBackdrop" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs"></div>
-        <div class="relative bg-white rounded-2xl shadow-2xl border border-slate-100 p-3 max-w-xs w-full z-10 space-y-1 text-xs">
-            <div id="longPressTaskPreview" class="p-2 bg-slate-50 rounded-xl font-bold text-slate-800 text-xs truncate mb-2">タスク名</div>
-            <button id="lpBtnAi" class="w-full text-left p-2.5 hover:bg-purple-50 text-purple-700 rounded-xl font-bold flex items-center space-x-2.5">
-                <i class="fa-solid fa-wand-magic-sparkles text-sm"></i><span>AI自動分解</span>
-            </button>
-            <button id="lpBtnBold" class="w-full text-left p-2.5 hover:bg-slate-50 text-slate-700 rounded-xl font-semibold flex items-center space-x-2.5">
-                <i class="fa-solid fa-bold text-sm"></i><span>太字</span>
-            </button>
-            <button id="lpBtnRed" class="w-full text-left p-2.5 hover:bg-rose-50 text-rose-600 rounded-xl font-semibold flex items-center space-x-2.5">
-                <i class="fa-solid fa-droplet text-sm"></i><span>赤文字</span>
-            </button>
-            <button id="lpBtnDelete" class="w-full text-left p-2.5 hover:bg-rose-50 text-rose-600 rounded-xl font-bold flex items-center space-x-2.5 border-t border-slate-100 pt-2">
-                <i class="fa-solid fa-trash-can text-sm"></i><span>タスク削除</span>
-            </button>
-        </div>
-    </div>
+        
 
     <!-- Toast Notification -->
     <div id="toastNotification" class="fixed top-4 right-4 z-50 bg-slate-900/90 backdrop-blur-md text-white text-xs px-4 py-2.5 rounded-xl shadow-xl border border-white/10 flex items-center space-x-2 transition-all duration-200 opacity-0 pointer-events-none transform translate-y-[-10px]">
@@ -465,15 +435,24 @@
     <script src="ogp-client.js"></script>
     <script src="gdrive-sync.js"></script>
     <script src="app.js"></script>
-    <!-- Service Worker Registration for 100% Offline PWA -->
+            <!-- 🧹 Service Worker 完全解除 ＆ キャッシュ強制クリア -->
     <script>
-        if ('serviceWorker' in navigator) {
-            window.addEventListener('load', () => {
-                navigator.serviceWorker.register('./sw.js')
-                    .then(reg => console.log('[PWA] Service Worker registered:', reg.scope))
-                    .catch(err => console.log('[PWA] Service Worker registration failed:', err));
-            });
-        }
+        try {
+            if ('serviceWorker' in navigator) {
+                navigator.serviceWorker.getRegistrations().then(function(registrations) {
+                    for (var i = 0; i < registrations.length; i++) {
+                        registrations[i].unregister();
+                    }
+                }).catch(function(){});
+            }
+            if ('caches' in window) {
+                caches.keys().then(function(keys) {
+                    for (var i = 0; i < keys.length; i++) {
+                        caches.delete(keys[i]);
+                    }
+                }).catch(function(){});
+            }
+        } catch(e) {}
     </script>
 </body>
 </html>

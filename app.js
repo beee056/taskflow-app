@@ -133,10 +133,6 @@ function redo() {
 
 // --- イベント設定 ---
 function setupEventListeners() {
-    setupLongPressListeners();
-    bindMindmapToolbarEvents();
-
-
     document.getElementById("btnMobileMoveUp")?.addEventListener("click", () => {
         if (selectedTaskId) moveTaskUp(selectedTaskId);
     });
@@ -398,6 +394,16 @@ function setupEventListeners() {
     // 左下フローティング ＋ ボタン
     
     // 📱 モバイルクイック操作バーのイベント
+    document.getElementById("btnMobileMoveUp")?.addEventListener("click", (e) => {
+        e.preventDefault();
+        const activeId = getActiveOrSelectedTaskId();
+        if (activeId) moveTaskUp(activeId);
+    });
+    document.getElementById("btnMobileMoveDown")?.addEventListener("click", (e) => {
+        e.preventDefault();
+        const activeId = getActiveOrSelectedTaskId();
+        if (activeId) moveTaskDown(activeId);
+    });
     document.getElementById("btnMobileIndent")?.addEventListener("click", (e) => {
         e.preventDefault();
         const activeId = getActiveOrSelectedTaskId();
@@ -658,7 +664,6 @@ function renderActiveMindmap(highlightTaskId = null) {
         
         svg.innerHTML = "";
         const isMobile = window.innerWidth < 768;
-        setupMindmapDirectTouchToolbar(svg);
         const mm = Markmap.create(svg, { 
             duration: 200, 
             autoFit: true,
@@ -3716,142 +3721,101 @@ function moveTaskDown(taskId) {
 }
 
 
-// --- 🧹 ゴーストカードの完全クリーンアップ ---
-function cleanupAllGhostCards() {
-    document.querySelectorAll(".floating-ghost-card").forEach(el => el.remove());
-    floatingGhostCard = null;
-    touchDragTaskId = null;
-    touchDragElement = null;
-    document.querySelectorAll(".task-item").forEach(r => {
-        r.classList.remove("drag-over-top", "drag-over-bottom", "drag-over-child", "touch-dragging");
-    });
-}
 
-// 画面全体のどこで指が離れても・キャンセルされても確実に消去
-window.addEventListener("touchend", cleanupAllGhostCards);
-window.addEventListener("touchcancel", cleanupAllGhostCards);
-window.addEventListener("blur", cleanupAllGhostCards);
 
+// --- 👆 堅牢・安全なタッチD&D (画面スクロール防止 & DOMゴミゼロ) ---
 function setupTouchDrag(handle, row, taskId) {
-    let startX = 0;
-    let startY = 0;
-    let isDragging = false;
-
     handle.addEventListener("touchstart", (e) => {
         if (e.touches.length !== 1) return;
-        startX = e.touches[0].clientX;
-        startY = e.touches[0].clientY;
-        isDragging = false;
-        cleanupAllGhostCards();
         touchDragTaskId = taskId;
         touchDragElement = row;
+        row.classList.add("touch-dragging");
+        try { navigator.vibrate?.(15); } catch(err) {}
     }, { passive: true });
 
     handle.addEventListener("touchmove", (e) => {
         if (!touchDragTaskId) return;
+        e.preventDefault(); // 画面スクロールを完全に遮断
+
         const touch = e.touches[0];
-        const dx = touch.clientX - startX;
-        const dy = touch.clientY - startY;
-        const dist = Math.hypot(dx, dy);
+        const clientY = touch.clientY;
+        const windowHeight = window.innerHeight;
 
-        // 8px以上動いた時だけドラッグと判定
-        if (!isDragging && dist > 8) {
-            isDragging = true;
-            row.classList.add("touch-dragging");
-            
-            // ゴーストカード生成
-            const task = findTaskById(taskId);
-            if (task) {
-                cleanupAllGhostCards();
-                touchDragTaskId = taskId;
-                touchDragElement = row;
-                row.classList.add("touch-dragging");
-
-                floatingGhostCard = document.createElement("div");
-                floatingGhostCard.className = "floating-ghost-card";
-                const childCount = task.children ? task.children.length : 0;
-                const badge = childCount > 0 ? `<span class="px-1.5 py-0.5 bg-indigo-100 text-indigo-700 rounded-md text-[10px] font-bold">📁 +${childCount}件</span>` : "";
-                floatingGhostCard.innerHTML = `<i class="fa-solid fa-grip-vertical text-indigo-500"></i><span class="truncate max-w-[180px]">${encodeXml(task.text || "タスク")}</span>${badge}`;
-                document.body.appendChild(floatingGhostCard);
-            }
-            try { navigator.vibrate?.(20); } catch(err) {}
+        // 自動エッジスクロール
+        if (clientY < 80) {
+            window.scrollBy({ top: -12, behavior: 'auto' });
+        } else if (clientY > windowHeight - 80) {
+            window.scrollBy({ top: 12, behavior: 'auto' });
         }
 
-        if (isDragging) {
-            e.preventDefault();
-            const clientY = touch.clientY;
-            const windowHeight = window.innerHeight;
+        const targetEl = document.elementFromPoint(touch.clientX, touch.clientY);
+        const targetRow = targetEl?.closest(".task-item");
 
-            if (floatingGhostCard) {
-                floatingGhostCard.style.left = `${touch.clientX}px`;
-                floatingGhostCard.style.top = `${touch.clientY - 20}px`;
-            }
+        document.querySelectorAll(".task-item").forEach(r => {
+            r.classList.remove("drag-over-top", "drag-over-bottom", "drag-over-child");
+        });
 
-            if (clientY < 80) {
-                window.scrollBy({ top: -12, behavior: 'auto' });
-            } else if (clientY > windowHeight - 80) {
-                window.scrollBy({ top: 12, behavior: 'auto' });
-            }
-
-            const targetEl = document.elementFromPoint(touch.clientX, touch.clientY);
-            const targetRow = targetEl?.closest(".task-item");
-            
-            document.querySelectorAll(".task-item").forEach(r => r.classList.remove("drag-over-top", "drag-over-bottom", "drag-over-child"));
-
-            if (targetRow && targetRow.dataset.id !== touchDragTaskId) {
-                const rect = targetRow.getBoundingClientRect();
-                const relY = (touch.clientY - rect.top) / rect.height;
-                if (relY < 0.25) {
-                    targetRow.classList.add("drag-over-top");
-                } else if (relY > 0.75) {
-                    targetRow.classList.add("drag-over-bottom");
-                } else {
-                    targetRow.classList.add("drag-over-child");
-                }
+        if (targetRow && targetRow.dataset.id !== touchDragTaskId) {
+            const rect = targetRow.getBoundingClientRect();
+            const relY = (touch.clientY - rect.top) / rect.height;
+            if (relY < 0.25) {
+                targetRow.classList.add("drag-over-top");
+            } else if (relY > 0.75) {
+                targetRow.classList.add("drag-over-bottom");
+            } else {
+                targetRow.classList.add("drag-over-child");
             }
         }
     }, { passive: false });
 
-    handle.addEventListener("touchend", (e) => {
-        if (!isDragging || !touchDragTaskId) {
-            cleanupAllGhostCards();
-            return;
-        }
+    const finishTouch = (e) => {
+        if (!touchDragTaskId) return;
+        
+        if (e.changedTouches && e.changedTouches.length > 0) {
+            const touch = e.changedTouches[0];
+            const targetEl = document.elementFromPoint(touch.clientX, touch.clientY);
+            const targetRow = targetEl?.closest(".task-item");
 
-        const touch = e.changedTouches[0];
-        const targetEl = document.elementFromPoint(touch.clientX, touch.clientY);
-        const targetRow = targetEl?.closest(".task-item");
+            if (targetRow && targetRow.dataset.id !== touchDragTaskId) {
+                const targetId = targetRow.dataset.id;
+                const rect = targetRow.getBoundingClientRect();
+                const relY = (touch.clientY - rect.top) / rect.height;
+                const dropPosition = relY < 0.25 ? "above" : relY > 0.75 ? "below" : "child";
 
-        if (targetRow && targetRow.dataset.id !== touchDragTaskId) {
-            const targetId = targetRow.dataset.id;
-            const rect = targetRow.getBoundingClientRect();
-            const relY = (touch.clientY - rect.top) / rect.height;
-            const dropPosition = relY < 0.25 ? "above" : relY > 0.75 ? "below" : "child";
-
-            pushHistory();
-            const movedTask = removeTaskById(touchDragTaskId);
-            if (movedTask) {
-                if (dropPosition === "child") {
-                    const targetTask = findTaskById(targetId);
-                    if (targetTask) {
-                        if (!targetTask.children) targetTask.children = [];
-                        targetTask.children.push(movedTask);
+                pushHistory();
+                const movedTask = removeTaskById(touchDragTaskId);
+                if (movedTask) {
+                    if (dropPosition === "child") {
+                        const targetTask = findTaskById(targetId);
+                        if (targetTask) {
+                            if (!targetTask.children) targetTask.children = [];
+                            targetTask.children.push(movedTask);
+                        }
+                    } else if (dropPosition === "above") {
+                        insertTaskRelative(movedTask, targetId, "above");
+                    } else {
+                        insertTaskRelative(movedTask, targetId, "below");
                     }
-                } else if (dropPosition === "above") {
-                    insertTaskRelative(movedTask, targetId, "above");
-                } else {
-                    insertTaskRelative(movedTask, targetId, "below");
+                    renderTree();
+                    saveFileData();
+                    try { navigator.vibrate?.(25); } catch(err) {}
+                    showUndoToast("タスクを並べ替えました");
                 }
-                renderTree();
-                saveFileData();
-                try { navigator.vibrate?.(25); } catch(err) {}
-                showUndoToast("タスクを並べ替えました");
             }
         }
 
-        cleanupAllGhostCards();
-    });
+        document.querySelectorAll(".task-item").forEach(r => {
+            r.classList.remove("drag-over-top", "drag-over-bottom", "drag-over-child", "touch-dragging");
+        });
+        touchDragTaskId = null;
+        touchDragElement = null;
+    };
+
+    handle.addEventListener("touchend", finishTouch);
+    handle.addEventListener("touchcancel", finishTouch);
 }
+
+
 
 // --- 👈 👉 スワイプアクション (右スワイプで完了 / 左スワイプで削除) ---
 function setupSwipeActions(row, wrapper, taskId) {
@@ -3933,162 +3897,5 @@ function setupSwipeActions(row, wrapper, taskId) {
             if (deleteBg) deleteBg.style.opacity = 0;
         }
         isHorizontalSwipe = false;
-    });
-}
-
-
-// --- 📱 Visual Viewport キーボード被り自動スクロール ---
-if (window.visualViewport) {
-    window.visualViewport.addEventListener('resize', () => {
-        if (document.activeElement && document.activeElement.classList.contains('task-input')) {
-            setTimeout(() => {
-                document.activeElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            }, 80);
-        }
-    });
-}
-
-// --- 👆 長押し (Long Press) クイックメニュー ---
-let currentLongPressTaskId = null;
-
-function openLongPressMenu(task) {
-    currentLongPressTaskId = task.id;
-    const modal = document.getElementById("longPressMenuModal");
-    const preview = document.getElementById("longPressTaskPreview");
-    if (!modal || !preview) return;
-
-    preview.textContent = task.text || "（無題タスク）";
-    modal.classList.remove("hidden");
-    try { navigator.vibrate?.(40); } catch(e) {}
-}
-
-function closeLongPressMenu() {
-    const modal = document.getElementById("longPressMenuModal");
-    modal?.classList.add("hidden");
-    currentLongPressTaskId = null;
-}
-
-function setupLongPressListeners() {
-    document.getElementById("longPressMenuBackdrop")?.addEventListener("click", closeLongPressMenu);
-
-    document.getElementById("lpBtnAi")?.addEventListener("click", () => {
-        if (currentLongPressTaskId) {
-            const task = findTaskById(currentLongPressTaskId);
-            closeLongPressMenu();
-            if (task) decomposeTaskWithAi(task);
-        }
-    });
-
-    document.getElementById("lpBtnBold")?.addEventListener("click", () => {
-        if (currentLongPressTaskId) {
-            toggleTaskFormat(currentLongPressTaskId, 'isBold');
-            closeLongPressMenu();
-        }
-    });
-
-    document.getElementById("lpBtnRed")?.addEventListener("click", () => {
-        if (currentLongPressTaskId) {
-            toggleTaskFormat(currentLongPressTaskId, 'isRed');
-            closeLongPressMenu();
-        }
-    });
-
-    document.getElementById("lpBtnDelete")?.addEventListener("click", () => {
-        if (currentLongPressTaskId) {
-            pushHistory();
-            deleteTask(currentLongPressTaskId);
-            closeLongPressMenu();
-            renderTree();
-            renderActiveMindmap();
-            saveFileData();
-            showUndoToast("タスクを削除しました");
-        }
-    });
-}
-
-// --- 🗺️ マインドマップ直接タッチ編集フローティングツールバー ---
-let currentMmTargetTaskId = null;
-
-function setupMindmapDirectTouchToolbar(svg) {
-    const toolbar = document.getElementById("mmQuickToolbar");
-    if (!toolbar || !svg) return;
-
-    svg.addEventListener("click", (e) => {
-        const textEl = e.target.closest("text") || e.target.closest(".mm-node-box");
-        if (!textEl) {
-            toolbar.classList.add("hidden");
-            currentMmTargetTaskId = null;
-            return;
-        }
-
-        const nodeText = textEl.textContent.trim();
-        // Find task by text
-        function findByTxt(tasks) {
-            for (const t of tasks) {
-                if (t.text && nodeText.includes(t.text.trim())) return t;
-                if (t.children) {
-                    const found = findByTxt(t.children);
-                    if (found) return found;
-                }
-            }
-            return null;
-        }
-
-        const targetTask = findByTxt(taskTree);
-        if (!targetTask) return;
-
-        currentMmTargetTaskId = targetTask.id;
-        const rect = textEl.getBoundingClientRect();
-        const containerRect = svg.parentElement.getBoundingClientRect();
-
-        toolbar.style.left = `${Math.max(10, rect.left - containerRect.left + rect.width / 2 - 80)}px`;
-        toolbar.style.top = `${Math.max(10, rect.top - containerRect.top - 42)}px`;
-        toolbar.classList.remove("hidden");
-    });
-}
-
-function bindMindmapToolbarEvents() {
-    const toolbar = document.getElementById("mmQuickToolbar");
-
-    document.getElementById("btnMmEditNode")?.addEventListener("click", () => {
-        if (!currentMmTargetTaskId) return;
-        const task = findTaskById(currentMmTargetTaskId);
-        if (!task) return;
-        const newTxt = prompt("タスク名を編集:", task.text);
-        if (newTxt !== null && newTxt.trim() !== "") {
-            pushHistory();
-            task.text = newTxt.trim();
-            renderActiveMindmap(task.id);
-            saveFileData();
-            showToast("タスク名を更新しました", "success");
-        }
-        toolbar?.classList.add("hidden");
-    });
-
-    document.getElementById("btnMmAddChildNode")?.addEventListener("click", () => {
-        if (!currentMmTargetTaskId) return;
-        const task = findTaskById(currentMmTargetTaskId);
-        if (!task) return;
-        const childTxt = prompt("追加する子タスク名:");
-        if (childTxt && childTxt.trim()) {
-            pushHistory();
-            if (!task.children) task.children = [];
-            const newChild = { id: generateId(), text: childTxt.trim(), completed: false, children: [] };
-            task.children.push(newChild);
-            renderActiveMindmap(newChild.id);
-            saveFileData();
-            showToast("子タスクを追加しました", "success");
-        }
-        toolbar?.classList.add("hidden");
-    });
-
-    document.getElementById("btnMmDeleteNode")?.addEventListener("click", () => {
-        if (!currentMmTargetTaskId) return;
-        pushHistory();
-        removeTaskById(currentMmTargetTaskId);
-        renderActiveMindmap();
-        saveFileData();
-        showToast("ノードを削除しました", "info");
-        toolbar?.classList.add("hidden");
     });
 }
