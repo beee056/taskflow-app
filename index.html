@@ -172,6 +172,17 @@
                 <span id="gdriveSyncStatus" class="hidden sm:inline">未接続</span>
             </button>
 
+            <!-- 📲 PWA インストールボタン (未インストール時に自動表示) -->
+            <button id="btnPwaInstall" class="hidden items-center space-x-1 px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-md text-xs font-bold shadow-sm transition animate-pulse" title="アプリを端末にインストール">
+                <i class="fa-solid fa-download text-[11px]"></i>
+                <span class="hidden sm:inline">アプリをインストール</span>
+            </button>
+
+            <!-- ❓ 操作ヘルプ（ショートカット一覧） -->
+            <button id="btnHelpModal" class="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-md transition text-xs" title="⌨️ 操作ヘルプ＆ショートカット一覧 (Shift+?)">
+                <i class="fa-solid fa-circle-question text-xs"></i>
+            </button>
+
             <!-- ⚙️ 設定 (Gemini APIキー / Google認証) -->
             <button id="btnSettings" class="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-md transition text-xs" title="⚙️ アプリ設定（AI / クラウド同期）">
                 <i class="fa-solid fa-gear text-xs"></i>
@@ -217,7 +228,22 @@
 
         <!-- ワークスペース (リスト) -->
         <div id="workspacePane" class="flex-1 flex flex-col min-h-[500px]">
-            <div id="treeContainer" class="space-y-0.5 flex-1 pb-16"></div>
+            
+        <!-- 🔍 リアルタイム検索・フィルタバー -->
+        <div class="mb-3 flex items-center space-x-2">
+            <div class="relative flex-1">
+                <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+                <input type="text" id="taskSearchInput" class="w-full pl-8 pr-8 py-1.5 bg-slate-50 hover:bg-slate-100/80 focus:bg-white border border-slate-200 focus:border-indigo-400 rounded-xl text-xs font-medium text-slate-700 placeholder-slate-400 focus:ring-2 focus:ring-indigo-100 focus:outline-none transition shadow-2xs" placeholder="🔍 タスク名や #タグ でリアルタイム検索... (ESCで解除)">
+                <button id="btnSearchClear" class="hidden absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 text-xs">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+            <div id="searchMatchCount" class="hidden text-[11px] font-bold text-indigo-600 shrink-0 bg-indigo-50 px-2.5 py-1 rounded-lg border border-indigo-100">
+                0件ヒット
+            </div>
+        </div>
+    
+        <div id="treeContainer" class="space-y-0.5 flex-1 pb-16"></div>
         </div>
 
         <!-- 一時保留 -->
@@ -512,6 +538,71 @@
             <i class="fa-solid fa-trash-can text-sm mb-0.5"></i>
             <span>削除</span>
         </button>
+    </div>
+    
+    
+    <!-- ⌨️ ショートカット＆操作ヘルプモーダル -->
+    <div id="helpModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-100 animate-in fade-in zoom-in-95 duration-150 max-h-[85vh] overflow-y-auto">
+            <div class="flex items-center justify-between mb-4 pb-2 border-b border-slate-100">
+                <div class="flex items-center space-x-2 text-indigo-600">
+                    <i class="fa-solid fa-keyboard text-lg"></i>
+                    <h3 class="font-bold text-slate-900 text-base">操作ガイド ＆ ショートカット一覧</h3>
+                </div>
+                <button id="btnCloseHelpModal" class="text-slate-400 hover:text-slate-600 p-1">
+                    <i class="fa-solid fa-xmark text-sm"></i>
+                </button>
+            </div>
+
+            <div class="space-y-4 text-xs">
+                <!-- PC Keyboard Shortcuts -->
+                <div>
+                    <h4 class="font-bold text-slate-800 mb-2 flex items-center space-x-1.5">
+                        <i class="fa-solid fa-desktop text-slate-500"></i>
+                        <span>PC キーボード操作</span>
+                    </h4>
+                    <div class="grid grid-cols-2 gap-2 text-slate-600 bg-slate-50 p-3 rounded-xl border border-slate-200/60">
+                        <div class="flex justify-between items-center"><span class="font-medium">新規タスク追加</span><kbd class="px-1.5 py-0.5 bg-white border border-slate-300 rounded shadow-2xs font-mono font-bold text-[10px]">Shift + Enter</kbd></div>
+                        <div class="flex justify-between items-center"><span class="font-medium">子タスク化 (インデント)</span><kbd class="px-1.5 py-0.5 bg-white border border-slate-300 rounded shadow-2xs font-mono font-bold text-[10px]">Tab</kbd></div>
+                        <div class="flex justify-between items-center"><span class="font-medium">親階層へ戻す</span><kbd class="px-1.5 py-0.5 bg-white border border-slate-300 rounded shadow-2xs font-mono font-bold text-[10px]">Shift + Tab</kbd></div>
+                        <div class="flex justify-between items-center"><span class="font-medium">太字の切り替え</span><kbd class="px-1.5 py-0.5 bg-white border border-slate-300 rounded shadow-2xs font-mono font-bold text-[10px]">Shift + B</kbd></div>
+                        <div class="flex justify-between items-center"><span class="font-medium">赤文字の切り替え</span><kbd class="px-1.5 py-0.5 bg-white border border-slate-300 rounded shadow-2xs font-mono font-bold text-[10px]">Shift + R</kbd></div>
+                        <div class="flex justify-between items-center"><span class="font-medium">下線の切り替え</span><kbd class="px-1.5 py-0.5 bg-white border border-slate-300 rounded shadow-2xs font-mono font-bold text-[10px]">Shift + U</kbd></div>
+                        <div class="flex justify-between items-center"><span class="font-medium">元に戻す / やり直し</span><kbd class="px-1.5 py-0.5 bg-white border border-slate-300 rounded shadow-2xs font-mono font-bold text-[10px]">Ctrl + Z / Y</kbd></div>
+                        <div class="flex justify-between items-center"><span class="font-medium">選択行を削除</span><kbd class="px-1.5 py-0.5 bg-white border border-slate-300 rounded shadow-2xs font-mono font-bold text-[10px]">Delete</kbd></div>
+                    </div>
+                </div>
+
+                <!-- Mouse / Selection -->
+                <div>
+                    <h4 class="font-bold text-slate-800 mb-2 flex items-center space-x-1.5">
+                        <i class="fa-solid fa-mouse text-slate-500"></i>
+                        <span>マウス・選択操作</span>
+                    </h4>
+                    <div class="space-y-1.5 text-slate-600 bg-slate-50 p-3 rounded-xl border border-slate-200/60 leading-relaxed">
+                        <p>・<strong>並べ替え / 親子付け:</strong> 左端のアイコン（≡）をドラッグして移動</p>
+                        <p>・<strong>一括複数選択:</strong> 余白からマウスをドラッグして矩形選択、または <kbd class="px-1 py-0.5 bg-white border border-slate-300 rounded font-mono text-[10px]">Ctrl</kbd>+クリック</p>
+                        <p>・<strong>階層折りたたみ:</strong> 親タスク先頭の <i class="fa-solid fa-caret-down text-[11px] text-slate-500"></i> をクリックで子タスクを開閉</p>
+                    </div>
+                </div>
+
+                <!-- Mobile Operation -->
+                <div>
+                    <h4 class="font-bold text-slate-800 mb-2 flex items-center space-x-1.5">
+                        <i class="fa-solid fa-mobile-screen text-slate-500"></i>
+                        <span>スマートフォン操作</span>
+                    </h4>
+                    <div class="space-y-1.5 text-slate-600 bg-slate-50 p-3 rounded-xl border border-slate-200/60 leading-relaxed">
+                        <p>・画面下部の<strong>クイック操作バー</strong>で、ワンタップで「階層上げ」「子タスク化」「太字」「赤文字」を切り替え</p>
+                        <p>・左端の（≡）を指でスワイプしてタスクを自由に並べ替え</p>
+                    </div>
+                </div>
+            </div>
+
+            <div class="mt-5 flex justify-end">
+                <button id="btnOkHelpModal" class="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold shadow-sm">閉じる</button>
+            </div>
+        </div>
     </div>
     
     <!-- Toast -->

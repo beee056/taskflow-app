@@ -27,6 +27,8 @@ const MAX_HISTORY = 50;
 
 // 画面表示モード ("list" | "mindmap")
 let currentViewMode = "list";
+let currentSearchQuery = "";
+let deferredPwaPrompt = null;
 let fullMarkmapInstance = null;
 
 // --- 初期化 ---
@@ -131,6 +133,67 @@ function redo() {
 
 // --- イベント設定 ---
 function setupEventListeners() {
+
+    // ❓ 操作ヘルプモーダル
+    document.getElementById("btnHelpModal")?.addEventListener("click", openHelpModal);
+    document.getElementById("btnCloseHelpModal")?.addEventListener("click", closeHelpModal);
+    document.getElementById("btnOkHelpModal")?.addEventListener("click", closeHelpModal);
+
+    // 🔍 リアルタイム検索
+    const searchInput = document.getElementById("taskSearchInput");
+    const searchClear = document.getElementById("btnSearchClear");
+    searchInput?.addEventListener("input", (e) => {
+        currentSearchQuery = e.target.value.trim().toLowerCase();
+        if (currentSearchQuery) {
+            searchClear?.classList.remove("hidden");
+        } else {
+            searchClear?.classList.add("hidden");
+        }
+        renderTree();
+    });
+    searchClear?.addEventListener("click", () => {
+        if (searchInput) searchInput.value = "";
+        currentSearchQuery = "";
+        searchClear.classList.add("hidden");
+        document.getElementById("searchMatchCount")?.classList.add("hidden");
+        renderTree();
+    });
+
+    // 📲 PWA インストールボタン
+    window.addEventListener("beforeinstallprompt", (e) => {
+        e.preventDefault();
+        deferredPwaPrompt = e;
+        const btn = document.getElementById("btnPwaInstall");
+        if (btn) {
+            btn.classList.remove("hidden");
+            btn.classList.add("flex");
+        }
+    });
+
+    document.getElementById("btnPwaInstall")?.addEventListener("click", async () => {
+        if (!deferredPwaPrompt) return;
+        deferredPwaPrompt.prompt();
+        const { outcome } = await deferredPwaPrompt.userChoice;
+        if (outcome === "accepted") {
+            showToast("アプリをインストールしました！", "success");
+        }
+        deferredPwaPrompt = null;
+        document.getElementById("btnPwaInstall")?.classList.add("hidden");
+    });
+
+    // ⚡ オンライン / オフライン自動検知＆自動再同期
+    window.addEventListener("online", async () => {
+        showToast("🟢 オンライン復帰: クラウドと自動同期します", "success");
+        if (window.TaskGDrive && window.TaskGDrive.isConnected()) {
+            await window.TaskGDrive.syncAll();
+            await loadFilesList();
+        }
+    });
+
+    window.addEventListener("offline", () => {
+        showToast("⚡ オフライン: データは端末内に安全に保存されています", "info");
+    });
+
     document.getElementById("fileSelector")?.addEventListener("change", (e) => {
         currentFileName = e.target.value;
         loadFileData(currentFileName);
@@ -1401,6 +1464,34 @@ function updateTaskInputStyles(input, task) {
 }
 
 function createTaskElement(task, parent, index) {
+    const hasChildren = task.children && task.children.length > 0;
+    const isCollapsed = !!task.collapsed;
+
+    // 検索フィルタリングの判定
+    let isSelfMatch = false;
+    let hasMatchingDescendant = false;
+
+    function checkMatches(t) {
+        if (!currentSearchQuery) return true;
+        const text = (t.text || "").toLowerCase();
+        if (text.includes(currentSearchQuery)) return true;
+        if (t.children && t.children.length > 0) {
+            return t.children.some(checkMatches);
+        }
+        return false;
+    }
+
+    if (currentSearchQuery) {
+        const selfText = (task.text || "").toLowerCase();
+        isSelfMatch = selfText.includes(currentSearchQuery);
+        hasMatchingDescendant = hasChildren && task.children.some(checkMatches);
+        if (!isSelfMatch && !hasMatchingDescendant) {
+            const empty = document.createElement("div");
+            empty.className = "hidden";
+            return empty;
+        }
+    }
+
     const wrapper = document.createElement("div");
     if (parent === null && index > 0) {
         wrapper.className = "flex flex-col mt-3 pt-2 border-t border-slate-200/60";
@@ -1410,7 +1501,7 @@ function createTaskElement(task, parent, index) {
     wrapper.dataset.id = task.id;
 
     const row = document.createElement("div");
-    row.className = `task-item flex items-center space-x-1.5 py-0.5 px-1.5 rounded hover:bg-slate-100/90 group relative cursor-grab active:cursor-grabbing ${selectedTaskIds.has(task.id) ? 'selected-row' : ''}`;
+    row.className = `task-item flex items-center space-x-1.5 py-0.5 px-1.5 rounded hover:bg-slate-100/90 group relative cursor-grab active:cursor-grabbing ${selectedTaskIds.has(task.id) ? 'selected-row' : ''} ${isSelfMatch && currentSearchQuery ? 'bg-amber-50/80 ring-1 ring-amber-300' : ''}`;
     row.dataset.id = task.id;
     row.draggable = true;
 
@@ -1420,49 +1511,74 @@ function createTaskElement(task, parent, index) {
         }
     });
 
-    row.addEventListener("mousedown", (e) => {
-        if (e.target.tagName === "INPUT") {
-            row.draggable = false;
-        } else {
-            row.draggable = true;
-        }
-    });
-    row.addEventListener("mouseup", () => {
-        row.draggable = true;
-    });
-
-    setupDragEvents(row, row, task.id);
-
     const handle = document.createElement("div");
-    handle.className = "drag-handle text-slate-300 hover:text-slate-500 py-0.5 px-1 select-none flex items-center shrink-0";
+    handle.className = "drag-handle text-slate-300 group-hover:text-slate-500 cursor-grab active:cursor-grabbing p-0.5 select-none text-xs flex items-center";
     handle.innerHTML = '<i class="fa-solid fa-grip-vertical text-[10px]"></i>';
+    setupDragEvents(handle, row, task.id);
+
+    // 📂 折りたたみ・展開トグルボタン (▼ / ▶)
+    const toggleBtn = document.createElement("button");
+    toggleBtn.className = `w-4 h-4 flex items-center justify-center rounded text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 transition shrink-0 select-none ${hasChildren ? '' : 'opacity-0 pointer-events-none'}`;
+    toggleBtn.title = isCollapsed ? "子タスクを展開" : "子タスクを折りたたむ";
+    toggleBtn.innerHTML = isCollapsed 
+        ? '<i class="fa-solid fa-caret-right text-[11px] text-indigo-500"></i>' 
+        : '<i class="fa-solid fa-caret-down text-[11px]"></i>';
+    
+    toggleBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        task.collapsed = !task.collapsed;
+        renderTree();
+        saveFileData(false, false);
+    });
 
     const checkbox = document.createElement("input");
     checkbox.type = "checkbox";
     checkbox.checked = !!task.completed;
-    checkbox.className = "w-3.5 h-3.5 rounded text-indigo-600 border-slate-300 focus:ring-indigo-500 cursor-pointer";
+    checkbox.className = "rounded border-slate-300 text-indigo-600 focus:ring-0 focus:ring-offset-0 cursor-pointer h-3.5 w-3.5 select-none";
     checkbox.addEventListener("change", () => {
+        pushHistory();
         task.completed = checkbox.checked;
-        updateTaskInputStyles(input, task);
-        if (task.completed) {
-            triggerConfetti();
-        }
-        renderActiveMindmap();
+        if (task.completed) triggerConfetti();
+        renderTree();
         saveFileData();
+        renderActiveMindmap(task.id);
     });
 
     const input = document.createElement("input");
     input.type = "text";
-    updateTaskInputStyles(input, task);
-    input.placeholder = "タスクを入力 (@で検索、#タグ、Tabで階層化)...";
     input.value = task.text || "";
-    input.draggable = false;
+    input.dataset.id = task.id;
+    input.placeholder = "タスクを入力...";
+    updateTaskInputStyles(input, task);
+    setupInputEvents(input, task, parent, index);
 
+    // バッジコンテナ (URLバッジ + 折りたたみ件数バッジ)
     const badgesContainer = document.createElement("div");
-    badgesContainer.className = "flex items-center space-x-1 shrink-0";
-    renderBadges(badgesContainer, task.text || "", task);
+    badgesContainer.className = "flex items-center space-x-1 shrink-0 select-none";
 
-    setupInputEvents(input, badgesContainer, task, parent, index);
+    if (isCollapsed && hasChildren) {
+        const countBadge = document.createElement("span");
+        countBadge.className = "px-1.5 py-0.2 bg-indigo-50 text-indigo-600 border border-indigo-200 rounded text-[9px] font-bold cursor-pointer hover:bg-indigo-100";
+        countBadge.textContent = `+${task.children.length}`;
+        countBadge.title = "クリックで展開";
+        countBadge.addEventListener("click", (e) => {
+            e.stopPropagation();
+            task.collapsed = false;
+            renderTree();
+            saveFileData(false, false);
+        });
+        badgesContainer.appendChild(countBadge);
+    }
+
+    if (task.url) {
+        const urlBadge = document.createElement("a");
+        urlBadge.href = task.url;
+        urlBadge.target = "_blank";
+        urlBadge.className = "flex items-center space-x-1 px-1.5 py-0.5 bg-blue-50 text-blue-600 hover:bg-blue-100 rounded text-[10px] font-medium border border-blue-200/60 max-w-[120px] truncate transition";
+        urlBadge.title = task.urlTitle || task.url;
+        urlBadge.innerHTML = `<i class="fa-solid fa-arrow-up-right-from-square text-[9px]"></i><span class="truncate">${task.urlTitle || "リンク"}</span>`;
+        badgesContainer.appendChild(urlBadge);
+    }
 
     const actionGroup = document.createElement("div");
     actionGroup.className = "action-btn flex items-center space-x-0.5 pl-1 select-none";
@@ -1511,6 +1627,7 @@ function createTaskElement(task, parent, index) {
     actionGroup.appendChild(btnDel);
 
     row.appendChild(handle);
+    row.appendChild(toggleBtn);
     row.appendChild(checkbox);
     row.appendChild(input);
     row.appendChild(badgesContainer);
@@ -1519,7 +1636,7 @@ function createTaskElement(task, parent, index) {
 
     if (task.image) {
         const imgContainer = document.createElement("div");
-        imgContainer.className = "ml-6 my-1 relative group inline-block";
+        imgContainer.className = "ml-8 my-1 relative group inline-block";
         const img = document.createElement("img");
         img.src = task.image;
         img.className = "max-w-xs md:max-w-sm rounded border border-slate-200 shadow-sm cursor-pointer";
@@ -1541,8 +1658,8 @@ function createTaskElement(task, parent, index) {
     }
 
     const childrenContainer = document.createElement("div");
-    childrenContainer.className = "children-container ml-5 pl-2 border-l-2 border-slate-100 space-y-0.5";
-    if (task.children && task.children.length > 0) {
+    childrenContainer.className = `children-container ml-6 pl-2 border-l-2 border-slate-100 space-y-0.5 ${isCollapsed && !currentSearchQuery ? 'hidden' : ''}`;
+    if (hasChildren) {
         task.children.forEach((child, cIdx) => {
             childrenContainer.appendChild(createTaskElement(child, task, cIdx));
         });
@@ -2693,4 +2810,14 @@ function setupTouchDrag(handle, row, taskId) {
         touchDragTaskId = null;
         touchDragElement = null;
     });
+}
+
+
+// --- ❓ 操作ヘルプモーダル ---
+function openHelpModal() {
+    document.getElementById("helpModal")?.classList.remove("hidden");
+}
+
+function closeHelpModal() {
+    document.getElementById("helpModal")?.classList.add("hidden");
 }
