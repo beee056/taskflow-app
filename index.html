@@ -79,11 +79,27 @@
                     <i class="fa-solid fa-broom text-xs"></i>
                 </button>
                 <div class="h-3 w-[1px] bg-slate-200 mx-0.5"></div>
-                <button id="btnExportJson" class="p-1 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded transition" title="📤 バックアップ保存 (JSONダウンロード)">
+                <button id="btnExportJson" class="p-1 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded transition" title="📤 JSONエクスポート">
                     <i class="fa-solid fa-download text-xs"></i>
                 </button>
-                <button id="btnImportJson" class="p-1 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded transition" title="📥 バックアップ復元 (JSONファイル読込)">
+                <button id="btnImportJson" class="p-1 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded transition" title="📥 JSONインポート">
                     <i class="fa-solid fa-upload text-xs"></i>
+                </button>
+                <button id="btnExportOpml" class="p-1 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded transition" title="📤 OPMLエクスポート">
+                    <i class="fa-solid fa-file-code text-xs"></i>
+                </button>
+                <button id="btnImportOpml" class="p-1 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded transition" title="📥 OPMLインポート">
+                    <i class="fa-solid fa-file-import text-xs"></i>
+                </button>
+                <button id="btnExportHtml" class="p-1 text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 rounded transition" title="📄 自己完結HTMLとして書き出し（共有用）">
+                    <i class="fa-solid fa-file-export text-xs"></i>
+                </button>
+                <div class="h-3 w-[1px] bg-slate-200 mx-0.5"></div>
+                <button id="btnOpenMarkdownModal" class="p-1 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded transition" title="📝 全文Markdown一括編集">
+                    <i class="fa-solid fa-file-pen text-xs"></i>
+                </button>
+                <button id="btnOpenArchiveModal" class="p-1 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded transition" title="📁 完了タスクのアーカイブログ">
+                    <i class="fa-solid fa-box-archive text-xs"></i>
                 </button>
                 <input type="file" id="jsonFileInput" accept=".json" class="hidden">
             </div>
@@ -601,6 +617,98 @@
 
             <div class="mt-5 flex justify-end">
                 <button id="btnOkHelpModal" class="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold shadow-sm">閉じる</button>
+            </div>
+        </div>
+    </div>
+    
+    
+    <!-- ⌨️ Cmd+K / Ctrl+K 統合コマンドパレット -->
+    <div id="commandPaletteModal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-start justify-center pt-20 px-4">
+        <div class="bg-white rounded-2xl max-w-xl w-full shadow-2xl border border-slate-100 overflow-hidden animate-in fade-in zoom-in-95 duration-100 flex flex-col max-h-[75vh]">
+            <div class="p-3 border-b border-slate-100 flex items-center space-x-2 bg-slate-50/50">
+                <i class="fa-solid fa-terminal text-indigo-500 text-sm pl-2"></i>
+                <input type="text" id="cmdInput" class="w-full bg-transparent border-none text-xs font-semibold text-slate-800 placeholder-slate-400 focus:outline-none" placeholder="コマンドを実行、またはタスクを検索... (↑↓で選択, Enterで実行, ESCで閉じる)">
+                <kbd class="px-1.5 py-0.5 bg-white border border-slate-200 rounded text-[10px] text-slate-400 font-mono shadow-2xs">ESC</kbd>
+            </div>
+            <div id="cmdList" class="p-2 overflow-y-auto space-y-1 flex-1 text-xs">
+                <!-- Commands injected by JS -->
+            </div>
+            <div class="p-2 border-t border-slate-100 bg-slate-50 flex items-center justify-between text-[11px] text-slate-400 px-3">
+                <div class="flex items-center space-x-3">
+                    <span><kbd class="font-mono bg-white px-1 py-0.2 border border-slate-200 rounded text-[9px]">↑↓</kbd> 移動</span>
+                    <span><kbd class="font-mono bg-white px-1 py-0.2 border border-slate-200 rounded text-[9px]">Enter</kbd> 実行</span>
+                    <span><kbd class="font-mono bg-white px-1 py-0.2 border border-slate-200 rounded text-[9px]">Ctrl+K</kbd> パレット</span>
+                </div>
+                <span>TaskFlow Command Cockpit</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- 隠し OPML ファイル選択 input -->
+    <input type="file" id="opmlFileInput" accept=".opml,.xml" class="hidden">
+
+    
+    <!-- 📱 スマホ片手用フローティング「＋」ボタン (FAB) -->
+    <button id="btnMobileFab" class="md:hidden w-12 h-12 rounded-full bg-indigo-600 active:bg-indigo-700 text-white flex items-center justify-center transition-transform active:scale-95">
+        <i class="fa-solid fa-plus text-lg"></i>
+    </button>
+
+    <!-- 📝 全文Markdown一括編集モーダル -->
+    <div id="markdownModal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-slate-100 flex flex-col max-h-[85vh] animate-in fade-in zoom-in-95 duration-150">
+            <div class="flex items-center justify-between pb-3 border-b border-slate-100 mb-3">
+                <div class="flex items-center space-x-2 text-indigo-600">
+                    <i class="fa-solid fa-file-pen text-base"></i>
+                    <h3 class="font-bold text-slate-900 text-sm">全文Markdown一括編集</h3>
+                </div>
+                <button id="btnCloseMarkdownModal" class="text-slate-400 hover:text-slate-600 p-1">
+                    <i class="fa-solid fa-xmark text-sm"></i>
+                </button>
+            </div>
+            <p class="text-[11px] text-slate-500 mb-2">
+                箇条書きの階層（スペース2つ or タブ）や <code>- [ ]</code> チェックリストを直接編集できます。保存するとツリーが一括更新されます。
+            </p>
+            <textarea id="markdownEditTextarea" class="w-full flex-1 min-h-[300px] p-3 bg-slate-50 border border-slate-200 focus:border-indigo-400 focus:bg-white rounded-xl text-xs text-slate-800 focus:ring-2 focus:ring-indigo-100 focus:outline-none resize-none leading-relaxed" placeholder="- [ ] 親タスク
+  - [ ] 子タスク"></textarea>
+            <div class="mt-4 flex items-center justify-between">
+                <span class="text-[10px] text-slate-400">Ctrl+Enter で保存</span>
+                <div class="flex items-center space-x-2">
+                    <button id="btnCancelMarkdownModal" class="px-3 py-1.5 text-xs text-slate-500 hover:bg-slate-100 rounded-lg transition font-medium">キャンセル</button>
+                    <button id="btnSaveMarkdownModal" class="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold shadow-sm transition">ツリーに反映して保存</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 📁 完了タスク アーカイブログ モーダル -->
+    <div id="archiveModal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-xl w-full p-6 shadow-2xl border border-slate-100 flex flex-col max-h-[85vh] animate-in fade-in zoom-in-95 duration-150">
+            <div class="flex items-center justify-between pb-3 border-b border-slate-100 mb-3">
+                <div class="flex items-center space-x-2 text-amber-600">
+                    <i class="fa-solid fa-box-archive text-base"></i>
+                    <h3 class="font-bold text-slate-900 text-sm">完了タスク アーカイブログ</h3>
+                </div>
+                <button id="btnCloseArchiveModal" class="text-slate-400 hover:text-slate-600 p-1">
+                    <i class="fa-solid fa-xmark text-sm"></i>
+                </button>
+            </div>
+            <div class="flex items-center justify-between mb-3">
+                <p class="text-[11px] text-slate-500">過去に完了・アーカイブされたタスクの一覧です。</p>
+                <div class="flex items-center space-x-2">
+                    <button id="btnArchiveCurrentCompleted" class="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 rounded-lg text-[11px] font-semibold transition">
+                        🧹 今の完了タスクを退避
+                    </button>
+                    <button id="btnCopyArchiveText" class="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[11px] font-semibold transition">
+                        📋 一括コピー
+                    </button>
+                </div>
+            </div>
+            <div id="archiveListContainer" class="flex-1 overflow-y-auto space-y-1.5 p-2 bg-slate-50 rounded-xl border border-slate-200/60 min-h-[220px]">
+                <!-- Injected by JS -->
+            </div>
+            <div class="mt-4 flex items-center justify-between">
+                <button id="btnClearArchiveLog" class="text-[11px] text-rose-500 hover:text-rose-700 hover:underline">アーカイブログを全消去</button>
+                <button id="btnOkArchiveModal" class="px-4 py-1.5 bg-slate-800 hover:bg-slate-900 text-white rounded-lg text-xs font-semibold shadow-sm transition">閉じる</button>
             </div>
         </div>
     </div>

@@ -134,6 +134,95 @@ function redo() {
 // --- イベント設定 ---
 function setupEventListeners() {
 
+    // 📝 Markdown モーダル
+    document.getElementById("btnOpenMarkdownModal")?.addEventListener("click", openMarkdownEditorModal);
+    document.getElementById("btnCloseMarkdownModal")?.addEventListener("click", closeMarkdownEditorModal);
+    document.getElementById("btnCancelMarkdownModal")?.addEventListener("click", closeMarkdownEditorModal);
+    document.getElementById("btnSaveMarkdownModal")?.addEventListener("click", saveMarkdownFromModal);
+    document.getElementById("markdownEditTextarea")?.addEventListener("keydown", (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+            e.preventDefault();
+            saveMarkdownFromModal();
+        }
+    });
+
+    // 📁 アーカイブ モーダル
+    document.getElementById("btnOpenArchiveModal")?.addEventListener("click", openArchiveModal);
+    document.getElementById("btnCloseArchiveModal")?.addEventListener("click", closeArchiveModal);
+    document.getElementById("btnOkArchiveModal")?.addEventListener("click", closeArchiveModal);
+    document.getElementById("btnArchiveCurrentCompleted")?.addEventListener("click", archiveCurrentCompletedTasks);
+    document.getElementById("btnClearArchiveLog")?.addEventListener("click", async () => {
+        const ok = await showCustomConfirm("アーカイブログの消去", "すべての完了アーカイブログを消去しますか？");
+        if (ok) {
+            await TaskStorage.saveArchiveLogs([]);
+            renderArchiveLogs();
+            showToast("アーカイブログを消去しました", "info");
+        }
+    });
+    document.getElementById("btnCopyArchiveText")?.addEventListener("click", async () => {
+        const logs = await TaskStorage.getArchiveLogs();
+        const text = logs.map(l => `- [x] ${l.text} (${l.completedAt}) [${l.fileName}]`).join("\n");
+        navigator.clipboard.writeText(text);
+        showToast("アーカイブログをクリップボードにコピーしました！", "success");
+    });
+
+    // 📄 自己完結HTMLエクスポート
+    document.getElementById("btnExportHtml")?.addEventListener("click", exportStandaloneHtmlFile);
+
+    // 📱 スマホ用 FAB ボタン
+    document.getElementById("btnMobileFab")?.addEventListener("click", () => {
+        pushHistory();
+        const newTask = { id: generateId(), text: "", completed: false, children: [] };
+        taskTree.push(newTask);
+        renderTree();
+        focusTaskInput(newTask.id);
+        saveFileData();
+    });
+
+    // ⏳ スヌーズ自動復帰タイマー開始
+    startSnoozeAutoWakeWatcher();
+
+
+    // ⌨️ コマンドパレットのイベント
+    const cmdInput = document.getElementById("cmdInput");
+    cmdInput?.addEventListener("input", (e) => {
+        selectedCmdIndex = 0;
+        renderCommandList(e.target.value);
+    });
+    cmdInput?.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowDown") {
+            e.preventDefault();
+            selectedCmdIndex = (selectedCmdIndex + 1) % (filteredCommands.length || 1);
+            renderCommandList(cmdInput.value);
+        } else if (e.key === "ArrowUp") {
+            e.preventDefault();
+            selectedCmdIndex = (selectedCmdIndex - 1 + filteredCommands.length) % (filteredCommands.length || 1);
+            renderCommandList(cmdInput.value);
+        } else if (e.key === "Enter") {
+            e.preventDefault();
+            if (filteredCommands[selectedCmdIndex]) {
+                const action = filteredCommands[selectedCmdIndex].action;
+                closeCommandPalette();
+                action();
+            }
+        } else if (e.key === "Escape") {
+            e.preventDefault();
+            closeCommandPalette();
+        }
+    });
+
+    document.getElementById("commandPaletteModal")?.addEventListener("click", (e) => {
+        if (e.target.id === "commandPaletteModal") closeCommandPalette();
+    });
+
+    // 📂 OPML 入出力
+    document.getElementById("btnExportOpml")?.addEventListener("click", exportOpmlFile);
+    document.getElementById("btnImportOpml")?.addEventListener("click", () => {
+        document.getElementById("opmlFileInput")?.click();
+    });
+    document.getElementById("opmlFileInput")?.addEventListener("change", handleOpmlImport);
+
+
     // ❓ 操作ヘルプモーダル
     document.getElementById("btnHelpModal")?.addEventListener("click", openHelpModal);
     document.getElementById("btnCloseHelpModal")?.addEventListener("click", closeHelpModal);
@@ -1550,11 +1639,26 @@ function createTaskElement(task, parent, index) {
     input.dataset.id = task.id;
     input.placeholder = "タスクを入力...";
     updateTaskInputStyles(input, task);
+    input.addEventListener("paste", (e) => handleSmartPaste(e, task.id));
     setupInputEvents(input, task, parent, index);
 
     // バッジコンテナ (URLバッジ + 折りたたみ件数バッジ)
     const badgesContainer = document.createElement("div");
     badgesContainer.className = "flex items-center space-x-1 shrink-0 select-none";
+
+    
+    if (task.dueDate) {
+        const parsed = parseTaskDueDate(`@${task.dueDate}`);
+        const dueBadge = document.createElement("span");
+        dueBadge.className = `due-badge ${parsed.dueStatus || 'due-future'}`;
+        dueBadge.innerHTML = `<i class="fa-regular fa-calendar text-[9px]"></i><span>${task.dueLabel || parsed.dueLabel || task.dueDate}</span>`;
+        dueBadge.title = `期日: ${task.dueDate} (クリックでカレンダー登録)`;
+        dueBadge.addEventListener("click", (e) => {
+            e.stopPropagation();
+            addToGoogleCalendar(task.text, task.dueDate);
+        });
+        badgesContainer.appendChild(dueBadge);
+    }
 
     if (isCollapsed && hasChildren) {
         const countBadge = document.createElement("span");
@@ -1799,6 +1903,17 @@ function setupInputEvents(input, badgesContainer, task, parent, index) {
         renderActiveMindmap();
     });
 
+    input.addEventListener("change", () => {
+        const parsed = parseTaskDueDate(input.value);
+        if (parsed.dueDate) {
+            task.text = parsed.text;
+            task.dueDate = parsed.dueDate;
+            task.dueLabel = parsed.dueLabel;
+            task.dueStatus = parsed.dueStatus;
+            renderTree();
+            saveFileData();
+        }
+    });
     input.addEventListener("input", () => {
         task.text = input.value;
         renderBadges(badgesContainer, task.text, task);
@@ -2820,4 +2935,490 @@ function openHelpModal() {
 
 function closeHelpModal() {
     document.getElementById("helpModal")?.classList.add("hidden");
+}
+
+
+// --- 📅 自然言語 期日パーサー (NLP Due Date Parser) ---
+function parseTaskDueDate(text) {
+    if (!text) return { text: "", dueDate: null, dueLabel: null, dueStatus: null };
+    
+    const now = new Date();
+    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    
+    const tomorrow = new Date(now);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    const tomorrowStr = `${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, '0')}-${String(tomorrow.getDate()).padStart(2, '0')}`;
+
+    let parsedDate = null;
+    let label = null;
+    let cleanText = text;
+
+    // @今日
+    if (/@今日\b|@today\b/i.test(text)) {
+        parsedDate = todayStr;
+        label = "今日";
+        cleanText = text.replace(/@今日|@today/gi, "").trim();
+    }
+    // @明日
+    else if (/@明日\b|@tomorrow\b/i.test(text)) {
+        parsedDate = tomorrowStr;
+        label = "明日";
+        cleanText = text.replace(/@明日|@tomorrow/gi, "").trim();
+    }
+    // @YYYY-MM-DD
+    else {
+        const fullDateMatch = text.match(/@(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+        if (fullDateMatch) {
+            const y = fullDateMatch[1];
+            const m = String(fullDateMatch[2]).padStart(2, '0');
+            const d = String(fullDateMatch[3]).padStart(2, '0');
+            parsedDate = `${y}-${m}-${d}`;
+            label = `${parseInt(m)}/${parseInt(d)}`;
+            cleanText = text.replace(fullDateMatch[0], "").trim();
+        } else {
+            // @M/D または @M月D日
+            const shortDateMatch = text.match(/@(\d{1,2})[-/月](\d{1,2})日?/);
+            if (shortDateMatch) {
+                const y = now.getFullYear();
+                const m = String(shortDateMatch[1]).padStart(2, '0');
+                const d = String(shortDateMatch[2]).padStart(2, '0');
+                parsedDate = `${y}-${m}-${d}`;
+                label = `${parseInt(m)}/${parseInt(d)}`;
+                cleanText = text.replace(shortDateMatch[0], "").trim();
+            }
+        }
+    }
+
+    let status = "due-future";
+    if (parsedDate) {
+        if (parsedDate < todayStr) {
+            status = "due-overdue";
+            label = `超過 (${label || parsedDate})`;
+        } else if (parsedDate === todayStr) {
+            status = "due-today";
+            label = "今日";
+        } else if (parsedDate === tomorrowStr) {
+            status = "due-tomorrow";
+            label = "明日";
+        }
+    }
+
+    return { text: cleanText, dueDate: parsedDate, dueLabel: label, dueStatus: status };
+}
+
+// --- ⌨️ Cmd+K / Ctrl+K 統合コマンドパレット ---
+let selectedCmdIndex = 0;
+let filteredCommands = [];
+
+const DEFAULT_COMMANDS = [
+    { id: "ai_decompose", title: "🤖 AIでサブタスクに分解", icon: "fa-wand-magic-sparkles", cat: "AI", action: () => { const id = getActiveOrSelectedTaskId(); if (id) decomposeTaskWithAi(findTaskById(id)); } },
+    { id: "ai_report", title: "📝 今日の業務日報を生成", icon: "fa-file-lines", cat: "AI", action: () => generateDailyReport() },
+    { id: "ai_priority", title: "⚡ 優先度マトリクスで自動ソート", icon: "fa-arrow-down-wide-short", cat: "AI", action: () => sortTasksByPriority() },
+    { id: "ai_brainstorm", title: "💡 アイデアをブレスト（4つの視点）", icon: "fa-lightbulb", cat: "AI", action: () => { const id = getActiveOrSelectedTaskId(); if (id) brainstormIdeas(findTaskById(id)); } },
+    { id: "collapse_all", title: "📂 すべてのタスクを折りたたむ", icon: "fa-folder-closed", cat: "表示", action: () => { setAllTasksCollapsed(true); } },
+    { id: "expand_all", title: "📖 すべてのタスクを展開する", icon: "fa-folder-open", cat: "表示", action: () => { setAllTasksCollapsed(false); } },
+    { id: "export_json", title: "📤 JSONバックアップをダウンロード", icon: "fa-download", cat: "データ", action: () => exportJsonFile() },
+    { id: "import_json", title: "📥 JSONバックアップを復元", icon: "fa-upload", cat: "データ", action: () => document.getElementById("jsonFileInput")?.click() },
+    { id: "export_opml", title: "📤 OPMLエクスポート (XMind/Workflowy互換)", icon: "fa-file-code", cat: "データ", action: () => exportOpmlFile() },
+    { id: "import_opml", title: "📥 OPMLインポート", icon: "fa-file-import", cat: "データ", action: () => document.getElementById("opmlFileInput")?.click() },
+    { id: "delete_completed", title: "🧹 完了済みタスクを一括削除", icon: "fa-trash-can", cat: "タスク", action: () => deleteCompletedTasks() },
+    { id: "help_shortcuts", title: "⌨️ キーボードショートカット一覧", icon: "fa-keyboard", cat: "ヘルプ", action: () => openHelpModal() },
+    { id: "open_settings", title: "⚙️ 設定を開く (APIキー・Google認証)", icon: "fa-gear", cat: "設定", action: () => openSettingsModal() }
+];
+
+function openCommandPalette() {
+    const modal = document.getElementById("commandPaletteModal");
+    const input = document.getElementById("cmdInput");
+    if (!modal || !input) return;
+    modal.classList.remove("hidden");
+    input.value = "";
+    selectedCmdIndex = 0;
+    renderCommandList("");
+    input.focus();
+}
+
+function closeCommandPalette() {
+    document.getElementById("commandPaletteModal")?.classList.add("hidden");
+}
+
+function setAllTasksCollapsed(isCollapsed) {
+    function recurse(tasks) {
+        tasks.forEach(t => {
+            if (t.children && t.children.length > 0) {
+                t.collapsed = isCollapsed;
+                recurse(t.children);
+            }
+        });
+    }
+    pushHistory();
+    recurse(taskTree);
+    renderTree();
+    saveFileData(false, false);
+    showToast(isCollapsed ? "全タスクを折りたたみ" : "全タスクを展開しました", "info");
+}
+
+function renderCommandList(query) {
+    const listEl = document.getElementById("cmdList");
+    if (!listEl) return;
+    listEl.innerHTML = "";
+    
+    const q = query.trim().toLowerCase();
+    filteredCommands = DEFAULT_COMMANDS.filter(cmd => cmd.title.toLowerCase().includes(q) || cmd.cat.toLowerCase().includes(q));
+
+    // タスクへのジャンプ候補も追加
+    if (q) {
+        function searchTasks(tasks) {
+            tasks.forEach(t => {
+                if ((t.text || "").toLowerCase().includes(q)) {
+                    filteredCommands.push({
+                        id: "jump_" + t.id,
+                        title: `タスクへジャンプ: 「${t.text}」`,
+                        icon: "fa-arrow-right",
+                        cat: "タスク",
+                        action: () => {
+                            focusTaskInput(t.id);
+                        }
+                    });
+                }
+                if (t.children) searchTasks(t.children);
+            });
+        }
+        searchTasks(taskTree);
+    }
+
+    if (filteredCommands.length === 0) {
+        listEl.innerHTML = '<div class="p-4 text-center text-slate-400 text-xs">一致するコマンドが見つかりません</div>';
+        return;
+    }
+
+    if (selectedCmdIndex >= filteredCommands.length) selectedCmdIndex = 0;
+
+    filteredCommands.forEach((cmd, idx) => {
+        const item = document.createElement("div");
+        item.className = `cmd-item flex items-center justify-between p-2 rounded-xl cursor-pointer transition ${idx === selectedCmdIndex ? 'active bg-indigo-50 text-indigo-700 font-semibold' : 'text-slate-700 hover:bg-slate-50'}`;
+        item.innerHTML = `
+            <div class="flex items-center space-x-2.5">
+                <i class="fa-solid ${cmd.icon} text-slate-400 text-xs w-4 text-center"></i>
+                <span class="text-xs">${cmd.title}</span>
+            </div>
+            <span class="text-[10px] text-slate-400 px-1.5 py-0.5 bg-white border border-slate-200 rounded font-mono">${cmd.cat}</span>
+        `;
+        item.addEventListener("click", () => {
+            closeCommandPalette();
+            cmd.action();
+        });
+        listEl.appendChild(item);
+    });
+}
+
+// --- 📂 OPML エクスポート & インポート ---
+async function exportOpmlFile() {
+    collectTreeData();
+    try {
+        const xmlStr = await TaskStorage.exportAsOpml(currentFileName);
+        const blob = new Blob([xmlStr], { type: "text/xml;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `${currentFileName}.opml`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        showToast(`📤 「${currentFileName}.opml」をエクスポートしました！`, "success");
+    } catch (e) {
+        showToast("OPMLエクスポートに失敗しました", "error");
+    }
+}
+
+async function handleOpmlImport(event) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    try {
+        const text = await file.text();
+        const res = await TaskStorage.importFromOpml(text);
+        if (!res.tasks || res.tasks.length === 0) {
+            showToast("有効なタスクデータが見つかりませんでした", "error");
+            return;
+        }
+
+        const baseName = res.name || file.name.replace(/\.opml$/i, "").replace(/\.xml$/i, "");
+        const newName = await showCustomPrompt("OPMLリスト名", "新しいリスト名を入力してください", baseName);
+        if (!newName || !newName.trim()) return;
+
+        await TaskStorage.createFile(newName.trim());
+        await TaskStorage.saveFile(newName.trim(), { tasks: res.tasks, snoozed: [] });
+        await loadFilesList();
+        const selector = document.getElementById("fileSelector");
+        if (selector) selector.value = newName.trim();
+        loadFileData(newName.trim());
+
+        showToast(`📥 OPML「${newName.trim()}」をインポートしました！`, "success");
+        triggerConfetti();
+    } catch (err) {
+        showToast("OPMLファイルの読み込みに失敗しました", "error");
+    } finally {
+        event.target.value = "";
+    }
+}
+
+
+// --- 📋 スマートペースト（複数行・インデント自動解析） ---
+function parseIndentedTextToTree(text) {
+    const lines = text.split(/\r?\n/).filter(line => line.trim().length > 0);
+    if (lines.length === 0) return [];
+
+    const rootNodes = [];
+    const stack = []; // [{ level, node }]
+
+    lines.forEach(line => {
+        // Calculate indent level (tabs = 2 spaces, 2 spaces = 1 level)
+        const match = line.match(/^([ \t]*)/);
+        const indentStr = match ? match[1] : "";
+        const indentLevel = indentStr.replace(/\t/g, "  ").length / 2;
+
+        let cleanText = line.trim()
+            .replace(/^[-*+]\s+(\[[ xX]\]\s*)?/, "") // remove Markdown list & checkbox
+            .replace(/^\d+[.)]\s+/, ""); // remove numbered list
+
+        const isCompleted = /^[-*+]\s+\[[xX]\]/.test(line.trim());
+        const dueDateInfo = parseTaskDueDate(cleanText);
+
+        const node = {
+            id: generateId(),
+            text: dueDateInfo.text || cleanText,
+            completed: isCompleted,
+            dueDate: dueDateInfo.dueDate,
+            dueLabel: dueDateInfo.dueLabel,
+            dueStatus: dueDateInfo.dueStatus,
+            children: []
+        };
+
+        while (stack.length > 0 && stack[stack.length - 1].level >= indentLevel) {
+            stack.pop();
+        }
+
+        if (stack.length === 0) {
+            rootNodes.push(node);
+        } else {
+            stack[stack.length - 1].node.children.push(node);
+        }
+
+        stack.push({ level: indentLevel, node: node });
+    });
+
+    return rootNodes;
+}
+
+function handleSmartPaste(e, targetTaskId) {
+    const text = e.clipboardData?.getData("text/plain");
+    if (!text || !text.includes("\n")) return; // Single line pastes normally
+
+    e.preventDefault();
+    const newNodes = parseIndentedTextToTree(text);
+    if (newNodes.length === 0) return;
+
+    pushHistory();
+    if (targetTaskId) {
+        const target = findTaskById(targetTaskId);
+        if (target) {
+            if (!target.children) target.children = [];
+            target.children.push(...newNodes);
+        } else {
+            taskTree.push(...newNodes);
+        }
+    } else {
+        taskTree.push(...newNodes);
+    }
+
+    renderTree();
+    renderActiveMindmap();
+    saveFileData();
+    showToast(`📋 スマートペーストで ${newNodes.length} 件のタスクツリーを展開しました！`, "success");
+    triggerConfetti();
+}
+
+// --- 📝 全文Markdown一括編集モーダル ---
+function openMarkdownEditorModal() {
+    const modal = document.getElementById("markdownModal");
+    const textarea = document.getElementById("markdownEditTextarea");
+    if (!modal || !textarea) return;
+
+    function treeToMarkdown(tasks, indent = 0) {
+        let md = "";
+        const sp = "  ".repeat(indent);
+        tasks.forEach(t => {
+            const chk = t.completed ? "[x]" : "[ ]";
+            const due = t.dueDate ? ` @${t.dueDate}` : "";
+            md += `${sp}- ${chk} ${t.text || ""}${due}\n`;
+            if (t.children && t.children.length > 0) {
+                md += treeToMarkdown(t.children, indent + 1);
+            }
+        });
+        return md;
+    }
+
+    textarea.value = treeToMarkdown(taskTree);
+    modal.classList.remove("hidden");
+    textarea.focus();
+}
+
+function closeMarkdownEditorModal() {
+    document.getElementById("markdownModal")?.classList.add("hidden");
+}
+
+function saveMarkdownFromModal() {
+    const textarea = document.getElementById("markdownEditTextarea");
+    if (!textarea) return;
+    const text = textarea.value;
+    const parsed = parseIndentedTextToTree(text);
+
+    pushHistory();
+    taskTree = parsed.length > 0 ? parsed : [{ id: generateId(), text: "", completed: false, children: [] }];
+    renderTree();
+    renderActiveMindmap();
+    saveFileData();
+    closeMarkdownEditorModal();
+    showToast("📝 全文Markdownからツリーを更新しました！", "success");
+}
+
+// --- 📁 完了タスク アーカイブ ＆ ログ機能 ---
+async function archiveCurrentCompletedTasks() {
+    let archivedCount = 0;
+    const archivedItems = [];
+    const nowStr = new Date().toLocaleString("ja-JP", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+
+    function extractCompleted(tasks) {
+        for (let i = tasks.length - 1; i >= 0; i--) {
+            if (tasks[i].completed) {
+                archivedItems.push({
+                    id: tasks[i].id,
+                    text: tasks[i].text,
+                    completedAt: nowStr,
+                    fileName: currentFileName
+                });
+                tasks.splice(i, 1);
+                archivedCount++;
+            } else if (tasks[i].children && tasks[i].children.length > 0) {
+                extractCompleted(tasks[i].children);
+            }
+        }
+    }
+
+    pushHistory();
+    extractCompleted(taskTree);
+    if (taskTree.length === 0) {
+        taskTree = [{ id: generateId(), text: "", completed: false, children: [] }];
+    }
+
+    if (archivedCount === 0) {
+        showToast("完了済みのタスクはありません", "info");
+        return;
+    }
+
+    const existingLogs = await TaskStorage.getArchiveLogs();
+    const updatedLogs = [...archivedItems, ...existingLogs].slice(0, 200); // Keep max 200
+    await TaskStorage.saveArchiveLogs(updatedLogs);
+
+    renderTree();
+    renderActiveMindmap();
+    saveFileData();
+    showToast(`🧹 ${archivedCount} 件の完了タスクをアーカイブログへ退避しました！`, "success");
+    renderArchiveLogs();
+}
+
+async function renderArchiveLogs() {
+    const container = document.getElementById("archiveListContainer");
+    if (!container) return;
+    container.innerHTML = "";
+
+    const logs = await TaskStorage.getArchiveLogs();
+    if (logs.length === 0) {
+        container.innerHTML = '<div class="p-6 text-center text-slate-400 text-xs">アーカイブされたタスクはありません</div>';
+        return;
+    }
+
+    logs.forEach((item, idx) => {
+        const row = document.createElement("div");
+        row.className = "archive-item flex items-center justify-between p-2 bg-white rounded-lg border border-slate-200/70 text-xs shadow-2xs";
+        row.innerHTML = `
+            <div class="flex items-center space-x-2 truncate">
+                <i class="fa-solid fa-circle-check text-emerald-500 text-[11px]"></i>
+                <span class="font-medium text-slate-700 truncate">${encodeXml(item.text)}</span>
+            </div>
+            <div class="flex items-center space-x-2 shrink-0">
+                <span class="text-[10px] text-slate-400 bg-slate-100 px-1.5 py-0.5 rounded font-mono">${item.completedAt}</span>
+                <span class="text-[10px] text-indigo-500 bg-indigo-50 px-1.5 py-0.5 rounded border border-indigo-100">${encodeXml(item.fileName)}</span>
+                <button class="text-indigo-600 hover:text-indigo-800 p-1 text-[11px] font-semibold" title="タスク一覧へ復元" data-idx="${idx}">復元</button>
+            </div>
+        `;
+        row.querySelector("button")?.addEventListener("click", () => {
+            pushHistory();
+            taskTree.push({ id: generateId(), text: item.text, completed: false, children: [] });
+            logs.splice(idx, 1);
+            TaskStorage.saveArchiveLogs(logs);
+            renderArchiveLogs();
+            renderTree();
+            saveFileData();
+            showToast(`「${item.text}」をタスク一覧へ復元しました`, "info");
+        });
+        container.appendChild(row);
+    });
+}
+
+function openArchiveModal() {
+    document.getElementById("archiveModal")?.classList.remove("hidden");
+    renderArchiveLogs();
+}
+
+function closeArchiveModal() {
+    document.getElementById("archiveModal")?.classList.add("hidden");
+}
+
+// --- 📄 自己完結HTMLエクスポート ---
+async function exportStandaloneHtmlFile() {
+    try {
+        const htmlStr = await TaskStorage.exportAsStandaloneHtml(currentFileName);
+        const blob = new Blob([htmlStr], { type: "text/html;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `${currentFileName}_interactive.html`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        showToast(`📄 「${currentFileName}_interactive.html」を書き出しました！`, "success");
+    } catch (e) {
+        showToast("HTML書き出しに失敗しました", "error");
+    }
+}
+
+// --- ⏳ スヌーズタスクの自動復活タイマー ---
+function startSnoozeAutoWakeWatcher() {
+    setInterval(async () => {
+        const now = Date.now();
+        let wokenCount = 0;
+        for (let i = snoozedTasks.length - 1; i >= 0; i--) {
+            const task = snoozedTasks[i];
+            const expiresAt = task.expiresAt || (task.snoozedAt + 3 * 60 * 60 * 1000);
+            if (now >= expiresAt) {
+                snoozedTasks.splice(i, 1);
+                taskTree.unshift({
+                    id: generateId(),
+                    text: `⚡【保留復帰】${task.text}`,
+                    completed: false,
+                    children: task.children || []
+                });
+                wokenCount++;
+            }
+        }
+        if (wokenCount > 0) {
+            renderTree();
+            renderActiveMindmap();
+            saveFileData();
+            renderSnoozedTasks();
+            showToast(`⏰ 保留から ${wokenCount} 件のタスクが復帰しました！`, "info");
+        }
+    }, 30000); // Check every 30 seconds
 }

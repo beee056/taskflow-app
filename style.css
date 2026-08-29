@@ -352,3 +352,77 @@ body {
   background-color: #e0e7ff !important;
   border-radius: 0.5rem;
 }
+
+/* --- ⌨️ Cmd+K 統合コマンドパレット --- */
+#commandPaletteModal kbd {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+.cmd-item.active {
+  background-color: #e0e7ff;
+  color: #3730a3;
+}
+
+/* --- 📅 期日バッジ --- */
+.due-badge {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.due-badge:hover {
+  filter: brightness(0.95);
+  transform: translateY(-0.5px);
+}
+.due-overdue {
+  background-color: #ffe4e6;
+  color: #e11d48;
+  border: 1px solid #fecdd3;
+}
+.due-today {
+  background-color: #fef2f2;
+  color: #dc2626;
+  border: 1px solid #fee2e2;
+  animation: pulse-border 2s infinite;
+}
+.due-tomorrow {
+  background-color: #fefce8;
+  color: #ca8a04;
+  border: 1px solid #fef08a;
+}
+.due-future {
+  background-color: #eff6ff;
+  color: #2563eb;
+  border: 1px solid #bfdbfe;
+}
+@keyframes pulse-border {
+  0%, 100% { border-color: #fca5a5; }
+  50% { border-color: #ef4444; }
+}
+
+/* --- 📱 スマホ用片手クイックFABボタン --- */
+#btnMobileFab {
+  position: fixed;
+  bottom: calc(4.5rem + env(safe-area-inset-bottom));
+  right: 1.25rem;
+  z-index: 45;
+  box-shadow: 0 4px 14px 0 rgba(79, 70, 229, 0.39);
+}
+
+/* --- 📝 Markdown エディタ --- */
+#markdownEditTextarea {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  tab-size: 2;
+}
+
+/* --- 📁 完了アーカイブバッジ --- */
+.archive-item {
+  transition: all 0.15s ease;
+}
+.archive-item:hover {
+  background-color: #f8fafc;
+}
