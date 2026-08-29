@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>TaskFlow</title>
+    <link rel="icon" type="image/svg+xml" href="favicon.svg">
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#6366f1">
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+    <!-- Markmap -->
+    <script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+    <script src="https://cdn.jsdelivr.net/npm/markmap-view@0.17"></script>
+    <script src="https://cdn.jsdelivr.net/npm/markmap-lib@0.17"></script>
+    <!-- IndexedDB wrapper (Dexie.js) -->
+    <script src="https://cdn.jsdelivr.net/npm/dexie@4/dist/dexie.min.js"></script>
+    <!-- Google Identity Services (OAuth 2.0) -->
+    <script src="https://accounts.google.com/gsi/client" async defer></script>
+    <!-- Serverless & Cloud Sync Modules -->
+    <script src="gdrive-sync.js"></script>
+    <script src="storage.js"></script>
+    <script src="ai-client.js"></script>
+    <script src="ogp-client.js"></script>
+    <link rel="stylesheet" href="style.css?v=20260826">
+</head>
+<body class="bg-white text-slate-800 antialiased min-h-screen flex flex-col selection:bg-indigo-100 selection:text-indigo-700">
+
+    <!-- Top Header -->
+    <header class="bg-white border-b border-slate-200 sticky top-0 z-50 px-3 md:px-6 py-2 shadow-sm flex items-center justify-between">
+        <!-- Left: Logo & File Selector -->
+        <div class="flex items-center space-x-2 shrink-0">
+            <div class="flex items-center space-x-1.5 cursor-pointer">
+                <img src="favicon.svg" alt="TaskFlow" class="w-5 h-5 rounded shadow-sm">
+                <span class="font-bold text-sm md:text-base bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 bg-clip-text text-transparent tracking-tight">TaskFlow</span>
+            </div>
+
+            <div class="flex items-center space-x-1 pl-2 border-l border-slate-200">
+                <select id="fileSelector" class="bg-slate-50 border border-slate-300 text-slate-700 text-xs font-medium rounded-md px-2 py-0.5 focus:ring-2 focus:ring-indigo-500 focus:outline-none cursor-pointer max-w-[110px] md:max-w-[150px] truncate">
+                </select>
+                <button id="btnNewFile" class="p-1 text-slate-400 hover:text-indigo-600 hover:bg-slate-100 rounded transition" title="新規リスト作成">
+                    <i class="fa-solid fa-plus text-xs"></i>
+                </button>
+                <button id="btnDeleteCompleted" class="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded transition" title="完了済みタスクを一括削除">
+                    <i class="fa-solid fa-check-double text-xs"></i>
+                </button>
+                <button id="btnClearAll" class="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded transition" title="全消去（真っ新にする）">
+                    <i class="fa-solid fa-broom text-xs"></i>
+                </button>
+            </div>
+        </div>
+
+        <!-- Right: Actions Toolbar -->
+        <div class="flex items-center space-x-1.5 shrink-0">
+            <!-- 🔥 連続達成ストリーク -->
+            <div id="streakBadge" class="hidden sm:flex items-center space-x-1 bg-amber-50 text-amber-600 border border-amber-200 px-2 py-0.5 rounded-md text-[11px] font-bold cursor-default" title="継続記録">
+                <span>🔥</span>
+                <span id="streakCount">1日連続</span>
+            </div>
+
+            <!-- 🎧 集中アンビエントBGM -->
+            <div class="relative group">
+                <button id="btnBgm" class="p-1.5 text-slate-500 hover:text-purple-600 hover:bg-purple-50 rounded-md transition text-xs flex items-center space-x-1" title="🎧 集中アンビエントBGM (雨音/カフェ/焚き火)">
+                    <i class="fa-solid fa-headphones text-xs"></i>
+                </button>
+                <div class="hidden group-hover:block absolute right-0 top-full pt-1 z-40 w-36">
+                    <div class="bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 text-xs text-slate-700 space-y-0.5">
+                        <button onclick="playAmbientSound('none')" class="w-full text-left px-3 py-1 hover:bg-slate-50 text-slate-500 font-medium">🔇 消音 (OFF)</button>
+                        <button onclick="playAmbientSound('rain')" class="w-full text-left px-3 py-1 hover:bg-indigo-50 text-slate-700 font-medium flex items-center space-x-1.5"><span>🌧️</span><span>雨の音</span></button>
+                        <button onclick="playAmbientSound('fire')" class="w-full text-left px-3 py-1 hover:bg-amber-50 text-slate-700 font-medium flex items-center space-x-1.5"><span>🔥</span><span>焚き火</span></button>
+                        <button onclick="playAmbientSound('cafe')" class="w-full text-left px-3 py-1 hover:bg-rose-50 text-slate-700 font-medium flex items-center space-x-1.5"><span>☕</span><span>カフェ空間</span></button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 🎙️ 音声入力 -->
+            <button id="btnVoiceInput" class="p-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-md transition text-xs" title="🎙️ 音声でタスク追加">
+                <i class="fa-solid fa-microphone text-xs"></i>
+            </button>
+
+            <!-- 🌓 画面表示モード切替 (リスト / マインドマップ) -->
+            <div class="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-xs">
+                <button id="btnViewList" class="px-2 py-0.5 rounded-md font-semibold text-indigo-700 bg-white shadow-xs transition flex items-center space-x-1" title="リスト一覧表示">
+                    <i class="fa-solid fa-list-check text-[10px]"></i>
+                    <span class="hidden lg:inline">リスト</span>
+                </button>
+                <button id="btnViewMindmap" class="px-2 py-0.5 rounded-md font-medium text-slate-500 hover:bg-slate-200 transition flex items-center space-x-1" title="全画面マインドマップ">
+                    <i class="fa-solid fa-diagram-project text-[10px]"></i>
+                    <span class="hidden lg:inline">マップ</span>
+                </button>
+            </div>
+
+            <!-- 🤖 AIアシスト -->
+            <div class="relative group">
+                <button class="flex items-center space-x-1 px-2.5 py-1 bg-purple-50 text-purple-700 hover:bg-purple-100 rounded-md text-xs font-bold transition border border-purple-200">
+                    <i class="fa-solid fa-wand-magic-sparkles text-[11px]"></i>
+                    <span>AIツール</span>
+                    <i class="fa-solid fa-chevron-down text-[9px] ml-0.5"></i>
+                </button>
+                <div class="hidden group-hover:block absolute right-0 top-full pt-1 z-40 w-48">
+                    <div class="bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 text-xs text-slate-700 divide-y divide-slate-100">
+                        <div class="py-1">
+                            <button id="btnAiExtract" class="w-full text-left px-3 py-1.5 hover:bg-purple-50 text-purple-700 font-semibold flex items-center space-x-2">
+                                <i class="fa-solid fa-microphone-lines text-xs text-purple-500"></i>
+                                <span>音声・文書からAI抽出</span>
+                            </button>
+                            <button id="btnBrainstorm" class="w-full text-left px-3 py-1.5 hover:bg-amber-50 text-amber-800 font-medium flex items-center space-x-2">
+                                <i class="fa-solid fa-lightbulb text-xs text-amber-500"></i>
+                                <span>💡 AI壁打ち・ブレスト</span>
+                            </button>
+                        </div>
+                        <div class="py-1">
+                            <button id="btnPrioritySort" class="w-full text-left px-3 py-1.5 hover:bg-indigo-50 text-indigo-700 font-medium flex items-center space-x-2">
+                                <i class="fa-solid fa-bolt text-xs text-indigo-500"></i>
+                                <span>⚡ 優先度4象限仕分け</span>
+                            </button>
+                            <button id="btnDailyReport" class="w-full text-left px-3 py-1.5 hover:bg-emerald-50 text-emerald-700 font-medium flex items-center space-x-2">
+                                <i class="fa-solid fa-file-invoice text-xs text-emerald-500"></i>
+                                <span>📊 AI日報・進捗サマリー</span>
+                            </button>
+                            <button id="btnChatShare" class="w-full text-left px-3 py-1.5 hover:bg-sky-50 text-sky-700 font-medium flex items-center space-x-2">
+                                <i class="fa-brands fa-slack text-xs text-sky-500"></i>
+                                <span>📢 Slack/Teams報告文</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ☁️ Google Drive クラウド同期 -->
+            <button id="btnGDriveSync" class="flex items-center space-x-1.5 px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-md text-xs font-semibold transition border border-slate-200" title="Google Drive 同期状態 (複数デバイス連携)">
+                <i id="gdriveSyncIcon" class="fa-brands fa-google-drive text-slate-400"></i>
+                <span id="gdriveSyncStatus" class="hidden sm:inline">未接続</span>
+            </button>
+
+            <!-- ⚙️ 設定 (Gemini APIキー / Google認証) -->
+            <button id="btnSettings" class="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-md transition text-xs" title="⚙️ アプリ設定（AI / クラウド同期）">
+                <i class="fa-solid fa-gear text-xs"></i>
+            </button>
+
+            <!-- 🎯 フォーカスモード -->
+            <button id="btnFocusMode" class="flex items-center space-x-1 px-2.5 py-1 bg-amber-500 hover:bg-amber-600 text-white rounded-md text-xs font-bold shadow-sm transition" title="🎯 1タスク集中＆ポモドーロ">
+                <i class="fa-solid fa-bullseye text-[11px]"></i>
+                <span class="hidden sm:inline">集中</span>
+            </button>
+
+            <!-- 🔗 共有リンク -->
+            <button id="btnShareLink" class="flex items-center space-x-1 px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md text-xs font-bold shadow-sm transition" title="共有リンクを発行">
+                <i class="fa-solid fa-link text-[11px]"></i>
+                <span class="hidden sm:inline">共有</span>
+            </button>
+
+            <!-- 💾 保存 -->
+            <button id="btnSave" class="p-1.5 sm:px-2.5 sm:py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-md text-xs font-bold shadow-sm transition" title="保存 (Ctrl+S)">
+                <i class="fa-solid fa-cloud-arrow-up text-[11px]"></i>
+                <span class="hidden sm:inline">保存</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- Main Container (List View) -->
+    <main id="mainContent" class="flex-1 max-w-5xl w-full mx-auto px-3 py-3 md:px-6 md:py-4 flex flex-col transition-all duration-200">
+        <!-- Title & Storage -->
+        <div id="topTitleBar" class="mb-3 flex items-center justify-between">
+            <h1 id="currentTitle" class="text-2xl font-bold text-slate-900 tracking-tight" contenteditable="true" spellcheck="false">タスク一覧</h1>
+            <div class="flex items-center space-x-2">
+                <button id="btnOpenFolder" class="inline-flex items-center space-x-1 text-[11px] text-slate-500 hover:text-indigo-600 bg-slate-100 hover:bg-indigo-50 px-2 py-0.5 rounded-md transition font-medium border border-slate-200" title="Googleドライブの保存先フォルダをPCで開く">
+                    <i class="fa-brands fa-google-drive text-[11px] text-indigo-500"></i>
+                    <span>保存先: TaskFlow</span>
+                    <i class="fa-solid fa-arrow-up-right-from-square text-[8px] text-slate-400"></i>
+                </button>
+                <div id="saveStatus" class="text-xs font-medium text-emerald-600 flex items-center space-x-1 opacity-0 transition-opacity">
+                    <i class="fa-solid fa-check"></i>
+                    <span>保存完了</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- ワークスペース (リスト) -->
+        <div id="workspacePane" class="flex-1 flex flex-col min-h-[500px]">
+            <div id="treeContainer" class="space-y-0.5 flex-1 pb-16"></div>
+        </div>
+
+        <!-- 一時保留 -->
+        <div id="snoozeSection" class="mt-4 border-t-2 border-dashed border-amber-200/80 pt-3 bg-amber-50/30 rounded-xl p-3">
+            <div class="flex items-center justify-between mb-1.5">
+                <div class="flex items-center space-x-1.5">
+                    <div class="w-3.5 h-3.5 rounded-full bg-amber-500 text-white flex items-center justify-center text-[8px] font-bold">
+                        <i class="fa-solid fa-hourglass-half"></i>
+                    </div>
+                    <h3 class="text-xs font-bold text-amber-900">一時保留</h3>
+                </div>
+                <span class="text-[9px] text-amber-700 bg-amber-100/70 px-2 py-0.5 rounded-full font-medium">3時間後に自動消滅</span>
+            </div>
+            <div id="snoozeContainer" class="space-y-1 min-h-[32px] bg-white/80 border border-amber-200/60 rounded-lg p-1.5">
+                <div id="snoozeEmptyMsg" class="text-center py-1 text-xs text-amber-600/70">
+                    タスク右側の「⏳」を押すか、ここにドロップすると3時間タイマーが始まります
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- ＋ 新規ルートタスク追加フローティングボタン（左下） -->
+    <button id="btnGlobalAdd" class="fixed bottom-6 left-6 z-40 w-12 h-12 bg-indigo-600 hover:bg-indigo-700 text-white rounded-full shadow-lg flex items-center justify-center text-xl transition-transform hover:scale-105 active:scale-95" title="新規タスク追加">
+        <i class="fa-solid fa-plus"></i>
+    </button>
+
+    <!-- 全画面マインドマップ表示 -->
+    <div id="mindmapContainer" class="hidden fixed inset-0 top-[49px] z-30 bg-white flex flex-col shadow-2xl">
+        <!-- Mindmap Control Buttons -->
+        <div class="absolute top-4 left-4 z-40 flex items-center gap-2">
+            <button id="btnCloseMindmap" class="px-3 py-1.5 bg-white border border-slate-200 text-slate-600 rounded shadow hover:bg-slate-50 transition flex items-center gap-2 text-sm font-medium">
+                <i class="fa-solid fa-arrow-left"></i> リストに戻る
+            </button>
+            <button id="btnFitMindmap" class="px-3 py-1.5 bg-white border border-slate-200 text-slate-600 rounded shadow hover:bg-slate-50 transition flex items-center gap-2 text-sm font-medium" title="全体を表示">
+                <i class="fa-solid fa-expand"></i> フィット
+            </button>
+            <button id="btnAddRootFromMindmap" class="px-3 py-1.5 bg-indigo-600 border border-indigo-700 text-white rounded shadow hover:bg-indigo-700 transition flex items-center gap-2 text-sm font-medium">
+                <i class="fa-solid fa-plus"></i> 新規タスク
+            </button>
+        </div>
+        <!-- Mindmap Canvas -->
+        <div id="mindmapCanvasArea" class="flex-1 w-full h-full relative overflow-hidden">
+            <svg id="fullMindmapSvg" class="w-full h-full cursor-grab active:cursor-grabbing"></svg>
+        </div>
+    </div>
+
+    <!-- メンションポップアップ -->
+    <div id="mentionPopup" class="hidden absolute z-50 bg-white rounded-xl shadow-xl border border-slate-200 py-1 w-72 max-h-60 overflow-y-auto">
+        <div class="px-2.5 py-1 text-[10px] font-semibold text-slate-400 uppercase tracking-wider border-b border-slate-100 flex items-center justify-between">
+            <span>Google Drive ファイル検索</span>
+            <i class="fa-brands fa-google-drive text-indigo-500"></i>
+        </div>
+        <div id="mentionResults" class="divide-y divide-slate-50"></div>
+    </div>
+
+    <!-- 🎯 シングル・フォーカスモード -->
+    <div id="focusOverlay" class="hidden fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-md flex flex-col items-center justify-center p-6 text-white animate-in fade-in duration-200">
+        <div class="absolute top-6 right-6 flex items-center space-x-3">
+            <span class="text-xs text-slate-400">Escキー または 右上ボタンで終了</span>
+            <button id="btnCloseFocus" class="p-2 text-slate-400 hover:text-white bg-white/10 hover:bg-white/20 rounded-full transition">
+                <i class="fa-solid fa-xmark text-base"></i>
+            </button>
+        </div>
+
+        <div class="max-w-xl w-full text-center flex flex-col items-center">
+            <span class="text-xs font-bold tracking-widest text-indigo-400 uppercase mb-3 bg-indigo-500/20 px-3 py-1 rounded-full border border-indigo-400/30">🎯 SINGLE FOCUS MODE</span>
+            
+            <div class="my-6">
+                <h2 id="focusTaskText" class="text-2xl md:text-3xl font-extrabold tracking-tight leading-snug">タスクを選択してください</h2>
+            </div>
+
+            <div class="my-4 flex flex-col items-center">
+                <div id="pomodoroTimer" class="text-6xl md:text-7xl font-mono font-black text-slate-100 tracking-wider">25:00</div>
+                <div class="flex items-center space-x-2 mt-4">
+                    <button id="btnTogglePomodoro" class="px-5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-xl text-xs shadow-lg shadow-indigo-600/30 transition flex items-center space-x-1.5">
+                        <i class="fa-solid fa-play"></i>
+                        <span id="pomodoroBtnText">集中スタート</span>
+                    </button>
+                    <button id="btnResetPomodoro" class="px-3.5 py-2 bg-white/10 hover:bg-white/20 text-slate-300 font-semibold rounded-xl text-xs transition">リセット</button>
+                </div>
+            </div>
+
+            <div class="mt-8 flex items-center space-x-4">
+                <button id="btnCompleteFocusTask" class="px-6 py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl text-sm shadow-lg shadow-emerald-600/30 transition flex items-center space-x-2">
+                    <i class="fa-solid fa-check"></i>
+                    <span>完了して次のタスクへ</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 📢 共有モーダル -->
+    <div id="chatShareModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-lg w-full p-5 shadow-2xl border border-slate-100 animate-in fade-in zoom-in-95 duration-150">
+            <div class="flex items-center justify-between mb-3">
+                <div class="flex items-center space-x-2 text-sky-600">
+                    <i class="fa-brands fa-slack text-lg"></i>
+                    <h3 class="font-bold text-slate-900 text-base">チャット共有テキスト（Slack / Teams / LINE）</h3>
+                </div>
+                <button id="btnCloseChatShare" class="text-slate-400 hover:text-slate-600 p-1">
+                    <i class="fa-solid fa-xmark text-sm"></i>
+                </button>
+            </div>
+            <textarea id="chatShareText" class="w-full h-44 p-3 border border-slate-200 rounded-xl text-xs font-mono focus:ring-2 focus:ring-sky-500 focus:outline-none mb-3 resize-none bg-slate-50"></textarea>
+            <div class="flex justify-end space-x-2">
+                <button id="btnCopyChatShare" class="px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white rounded-lg text-xs font-bold shadow-sm flex items-center space-x-1.5 transition">
+                    <i class="fa-solid fa-copy"></i>
+                    <span>クリップボードにコピー</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 📊 AI日報モーダル -->
+    <div id="dailyReportModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-lg w-full p-5 shadow-2xl border border-slate-100 animate-in fade-in zoom-in-95 duration-150">
+            <div class="flex items-center justify-between mb-3">
+                <div class="flex items-center space-x-2 text-emerald-600">
+                    <i class="fa-solid fa-file-invoice text-lg"></i>
+                    <h3 class="font-bold text-slate-900 text-base">AI自動生成 日報・進捗サマリー</h3>
+                </div>
+                <button id="btnCloseDailyReport" class="text-slate-400 hover:text-slate-600 p-1">
+                    <i class="fa-solid fa-xmark text-sm"></i>
+                </button>
+            </div>
+            <textarea id="dailyReportText" class="w-full h-56 p-3 border border-slate-200 rounded-xl text-xs font-mono focus:ring-2 focus:ring-emerald-500 focus:outline-none mb-3 resize-none bg-slate-50 leading-relaxed"></textarea>
+            <div class="flex justify-end space-x-2">
+                <button id="btnCopyDailyReport" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow-sm flex items-center space-x-1.5 transition">
+                    <i class="fa-solid fa-copy"></i>
+                    <span>日報をコピー</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 💡 AI壁打ち・ブレストモーダル -->
+    <div id="brainstormModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-lg w-full p-5 shadow-2xl border border-slate-100 animate-in fade-in zoom-in-95 duration-150">
+            <div class="flex items-center justify-between mb-3">
+                <div class="flex items-center space-x-2 text-amber-600">
+                    <i class="fa-solid fa-lightbulb text-lg"></i>
+                    <h3 class="font-bold text-slate-900 text-base">💡 AI壁打ち・ブレスト相棒</h3>
+                </div>
+                <button id="btnCloseBrainstorm" class="text-slate-400 hover:text-slate-600 p-1">
+                    <i class="fa-solid fa-xmark text-sm"></i>
+                </button>
+            </div>
+            <p id="brainstormTargetTitle" class="text-xs font-semibold text-slate-700 mb-2">対象タスク: ...</p>
+            <div id="brainstormIdeasContainer" class="space-y-2 mb-4 max-h-60 overflow-y-auto"></div>
+            <div class="flex justify-end space-x-2">
+                <button id="btnAddAllBrainstormIdeas" class="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold shadow-sm flex items-center space-x-1.5 transition">
+                    <i class="fa-solid fa-plus"></i>
+                    <span>アイデアをサブタスクに追加</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 🤖 AI Extract Modal -->
+    <div id="aiModal" class="hidden fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-lg w-full p-5 shadow-2xl border border-slate-100">
+            <div class="flex items-center justify-between mb-3">
+                <div class="flex items-center space-x-2 text-purple-600">
+                    <i class="fa-solid fa-wand-magic-sparkles text-base"></i>
+                    <h3 class="font-bold text-slate-900 text-base">音声・ドキュメントからAI自動タスク化</h3>
+                </div>
+                <button id="btnCloseAiModal" class="text-slate-400 hover:text-slate-600 p-1">
+                    <i class="fa-solid fa-xmark text-sm"></i>
+                </button>
+            </div>
+            <textarea id="aiInputText" class="w-full h-32 p-3 border border-slate-200 rounded-xl text-xs font-normal focus:ring-2 focus:ring-purple-500 focus:outline-none mb-3 resize-none" placeholder="会議メモやチャット文章をペーストしてください..."></textarea>
+            <div class="flex justify-end space-x-2">
+                <button id="btnCancelAi" class="px-3 py-1.5 text-slate-600 hover:bg-slate-100 rounded-md text-xs font-semibold">キャンセル</button>
+                <button id="btnRunAiExtract" class="px-3.5 py-1.5 bg-purple-600 hover:bg-purple-700 text-white rounded-md text-xs font-semibold shadow-sm flex items-center space-x-1.5">
+                    <i class="fa-solid fa-sparkles"></i>
+                    <span>タスクに変換して挿入</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- カスタムプロンプト・確認モーダル -->
+    <div id="customPromptModal" class="hidden fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl border border-slate-100">
+            <h3 id="customPromptTitle" class="font-bold text-slate-900 text-base mb-1">新しいタスクリスト</h3>
+            <p id="customPromptDesc" class="text-xs text-slate-500 mb-3">リストの名前を入力してください</p>
+            <input type="text" id="customPromptInput" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs font-medium focus:ring-2 focus:ring-indigo-500 focus:outline-none mb-4">
+            <div class="flex justify-end space-x-2">
+                <button id="btnCustomPromptCancel" class="px-3.5 py-1.5 text-slate-600 hover:bg-slate-100 rounded-lg text-xs font-semibold">キャンセル</button>
+                <button id="btnCustomPromptOk" class="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold shadow-sm">作成</button>
+            </div>
+        </div>
+    </div>
+    <div id="customConfirmModal" class="hidden fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl border border-slate-100">
+            <div class="flex items-center space-x-2.5 text-amber-600 mb-2">
+                <i class="fa-solid fa-triangle-exclamation text-lg"></i>
+                <h3 id="customConfirmTitle" class="font-bold text-slate-900 text-base">確認</h3>
+            </div>
+            <p id="customConfirmMessage" class="text-xs text-slate-600 mb-4 leading-relaxed"></p>
+            <div class="flex justify-end space-x-2">
+                <button id="btnCustomConfirmCancel" class="px-3.5 py-1.5 text-slate-600 hover:bg-slate-100 rounded-lg text-xs font-semibold">キャンセル</button>
+                <button id="btnCustomConfirmOk" class="px-4 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-semibold shadow-sm">実行</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ⚙️ 設定モーダル (Gemini APIキー設定) -->
+    <div id="settingsModal" class="hidden fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl border border-slate-100 animate-in fade-in zoom-in-95 duration-150">
+            <div class="flex items-center justify-between mb-3">
+                <div class="flex items-center space-x-2 text-slate-800">
+                    <i class="fa-solid fa-gear text-base text-indigo-600"></i>
+                    <h3 class="font-bold text-slate-900 text-base">AI設定 (Gemini API)</h3>
+                </div>
+                <button id="btnCloseSettings" class="text-slate-400 hover:text-slate-600 p-1">
+                    <i class="fa-solid fa-xmark text-sm"></i>
+                </button>
+            </div>
+            <p class="text-xs text-slate-600 mb-3 leading-relaxed">
+                Googleの最新モデル<strong>Gemini 2.5 Flash / 2.0 Flash</strong>と連携し、超高精度なタスク分解・AI壁打ち・日報自動生成を行います。
+            </p>
+            <div class="mb-4">
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Gemini APIキー</label>
+                <input type="password" id="geminiApiKeyInput" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs font-mono focus:ring-2 focus:ring-indigo-500 focus:outline-none" placeholder="AIzaSy...">
+                <div class="flex items-center justify-between mt-1.5">
+                    <a href="https://aistudio.google.com/app/apikey" target="_blank" class="text-[11px] text-indigo-600 hover:underline flex items-center space-x-1 font-medium">
+                        <span>🔑 Google AI Studioで無料キーを取得</span>
+                        <i class="fa-solid fa-arrow-up-right-from-square text-[9px]"></i>
+                    </a>
+                    <span id="apiKeyStatus" class="text-[11px] text-slate-400 font-medium">未設定</span>
+                </div>
+            </div>
+
+            <!-- ☁️ 複数デバイス同期 (Google Drive API) -->
+            <div class="mb-4 pt-3 border-t border-slate-100">
+                <div class="flex items-center space-x-2 text-slate-800 mb-1.5">
+                    <i class="fa-brands fa-google-drive text-amber-500 text-sm"></i>
+                    <label class="block text-xs font-bold text-slate-700">複数デバイス同期 (Google Drive)</label>
+                </div>
+                <p class="text-[11px] text-slate-500 mb-2 leading-relaxed">
+                    Google Driveと連携すると、PC・iPhone・iPadなど別デバイス間でも同じタスク一覧が自動同期されます。
+                </p>
+                <input type="text" id="gdriveClientIdInput" class="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-xs font-mono focus:ring-2 focus:ring-indigo-500 focus:outline-none mb-2" placeholder="Google OAuth Client ID (任意)">
+                <div class="flex items-center justify-between">
+                    <span id="gdriveAccountStatus" class="text-[11px] text-slate-500 font-medium">⚪ 未接続</span>
+                    <button id="btnGDriveAuthToggle" class="px-3.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold rounded-lg transition flex items-center space-x-1.5">
+                        <i class="fa-brands fa-google"></i>
+                        <span id="btnGDriveAuthText">Googleでログイン</span>
+                    </button>
+                </div>
+            </div>
+            <div class="flex justify-end space-x-2">
+                <button id="btnCancelSettings" class="px-3.5 py-1.5 text-slate-600 hover:bg-slate-100 rounded-lg text-xs font-semibold">キャンセル</button>
+                <button id="btnSaveSettings" class="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold shadow-sm">保存</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toast -->
+    <div id="toast" class="fixed bottom-5 right-5 z-50 bg-slate-900 text-white px-3.5 py-2 rounded-xl shadow-lg text-xs font-medium flex items-center space-x-2 translate-y-12 opacity-0 transition-all duration-200">
+        <i id="toastIcon" class="fa-solid fa-circle-check text-emerald-400"></i>
+        <span id="toastMsg">通知メッセージ</span>
+    </div>
+
+    <script src="app.js?v=20260826"></script>
+    <script>
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+                navigator.serviceWorker.register('./sw.js').catch(err => console.log('SW reg error:', err));
+            });
+        }
+    </script>
+</body>
+</html>

@@ -1,0 +1,2488 @@
+let currentFileName = "タスク一覧";
+let taskTree = [];
+let snoozedTasks = [];
+let draggedTaskId = null;
+let selectedTaskId = null;
+let selectedTaskIds = new Set();
+let isComposing = false;
+
+// ポモドーロタイマー管理
+let pomodoroInterval = null;
+let pomodoroRemaining = 25 * 60; // 25分
+let isPomodoroRunning = false;
+let currentFocusTaskId = null;
+
+// アンビエントBGM (Web Audio API)
+let ambientAudioEl = null;
+let currentBgmType = "none";
+
+// AIブレスト用
+let currentBrainstormTaskId = null;
+let currentBrainstormIdeas = [];
+
+// アンドゥ・リドゥ履歴スタック
+let historyStack = [];
+let redoStack = [];
+const MAX_HISTORY = 50;
+
+// 画面表示モード ("list" | "mindmap")
+let currentViewMode = "list";
+let fullMarkmapInstance = null;
+
+// --- 初期化 ---
+document.addEventListener("DOMContentLoaded", async () => {
+    await TaskStorage.init();
+    if (window.TaskGDrive) {
+        await window.TaskGDrive.init();
+    }
+    loadFilesList();
+    setupEventListeners();
+    setupGlobalShortcuts();
+    setupSnoozeDropZone();
+    setupFocusModeEvents();
+    setupMindmapEvents();
+    setupBrainstormEvents();
+    setupSettingsEvents();
+    setupBoxSelection();
+    updateStreak();
+    setInterval(updateSnoozeTimers, 60000);
+});
+
+// --- ストリーク管理 ---
+function updateStreak() {
+    const today = new Date().toISOString().split('T')[0];
+    const lastDate = localStorage.getItem("taskflow_last_date");
+    let streak = parseInt(localStorage.getItem("taskflow_streak") || "1");
+
+    if (lastDate) {
+        const last = new Date(lastDate);
+        const curr = new Date(today);
+        const diffDays = Math.round((curr - last) / (1000 * 60 * 60 * 24));
+        if (diffDays === 1) {
+            streak += 1;
+            localStorage.setItem("taskflow_streak", streak);
+            localStorage.setItem("taskflow_last_date", today);
+        } else if (diffDays > 1) {
+            streak = 1;
+            localStorage.setItem("taskflow_streak", streak);
+            localStorage.setItem("taskflow_last_date", today);
+        }
+    } else {
+        localStorage.setItem("taskflow_last_date", today);
+        localStorage.setItem("taskflow_streak", "1");
+    }
+
+    const streakEl = document.getElementById("streakCount");
+    if (streakEl) streakEl.textContent = `${streak}日連続`;
+}
+
+// --- 履歴記録 ---
+function pushHistory() {
+    collectTreeData();
+    const snapshot = JSON.stringify({
+        tasks: taskTree,
+        snoozed: snoozedTasks
+    });
+    if (historyStack.length === 0 || historyStack[historyStack.length - 1] !== snapshot) {
+        historyStack.push(snapshot);
+        if (historyStack.length > MAX_HISTORY) historyStack.shift();
+        redoStack = [];
+    }
+}
+
+function undo() {
+    if (historyStack.length <= 1) {
+        showToast("これ以上戻せません", "info");
+        return;
+    }
+    const current = historyStack.pop();
+    redoStack.push(current);
+    
+    const previous = historyStack[historyStack.length - 1];
+    if (previous) {
+        const parsed = JSON.parse(previous);
+        taskTree = parsed.tasks || [];
+        snoozedTasks = parsed.snoozed || [];
+        renderTree();
+        renderSnoozedTasks();
+        renderActiveMindmap();
+        saveFileData(false, false);
+        showToast("元に戻しました (Ctrl+Z)", "info");
+    }
+}
+
+function redo() {
+    if (redoStack.length === 0) {
+        showToast("これ以上やり直せません", "info");
+        return;
+    }
+    const next = redoStack.pop();
+    historyStack.push(next);
+    
+    const parsed = JSON.parse(next);
+    taskTree = parsed.tasks || [];
+    snoozedTasks = parsed.snoozed || [];
+    renderTree();
+    renderSnoozedTasks();
+    renderActiveMindmap();
+    saveFileData(false, false);
+    showToast("やり直しました (Ctrl+Y)", "info");
+}
+
+// --- イベント設定 ---
+function setupEventListeners() {
+    document.getElementById("fileSelector")?.addEventListener("change", (e) => {
+        currentFileName = e.target.value;
+        loadFileData(currentFileName);
+    });
+
+    document.getElementById("btnNewFile")?.addEventListener("click", createNewFile);
+    document.getElementById("btnDeleteCompleted")?.addEventListener("click", deleteCompletedTasks);
+    document.getElementById("btnClearAll")?.addEventListener("click", clearAllTasks);
+    document.getElementById("btnSave")?.addEventListener("click", () => saveFileData(true));
+    document.getElementById("btnShareLink")?.addEventListener("click", copyShareLink);
+    document.getElementById("btnOpenFolder")?.addEventListener("click", openStorageFolder);
+
+    // 左下フローティング ＋ ボタン
+    document.getElementById("btnGlobalAdd")?.addEventListener("click", () => {
+        if (taskTree.length === 1 && !taskTree[0].text.trim() && (!taskTree[0].children || taskTree[0].children.length === 0)) {
+            focusTaskInput(taskTree[0].id);
+            return;
+        }
+        pushHistory();
+        const newTask = { id: generateId(), text: "", completed: false, children: [] };
+        taskTree.push(newTask);
+        renderTree();
+        renderActiveMindmap();
+        focusTaskInput(newTask.id);
+        saveFileData();
+    });
+
+    // 🎯 フォーカスモード
+    document.getElementById("btnFocusMode")?.addEventListener("click", openFocusMode);
+    
+    // 📢 Slack/Teamsチャット共有
+    document.getElementById("btnChatShare")?.addEventListener("click", openChatShareModal);
+    document.getElementById("btnCloseChatShare")?.addEventListener("click", () => {
+        document.getElementById("chatShareModal")?.classList.add("hidden");
+    });
+    document.getElementById("btnCopyChatShare")?.addEventListener("click", copyChatShareText);
+
+    // 📊 AI日報生成
+    document.getElementById("btnDailyReport")?.addEventListener("click", generateDailyReport);
+    document.getElementById("btnCloseDailyReport")?.addEventListener("click", () => {
+        document.getElementById("dailyReportModal")?.classList.add("hidden");
+    });
+    document.getElementById("btnCopyDailyReport")?.addEventListener("click", copyDailyReportText);
+
+    // ⚡ 優先度仕分け
+    document.getElementById("btnPrioritySort")?.addEventListener("click", runPrioritySort);
+
+    // 🎙️ 音声入力
+    document.getElementById("btnVoiceInput")?.addEventListener("click", startVoiceRecognition);
+
+    // AI抽出モーダル
+    document.getElementById("btnAiExtract")?.addEventListener("click", () => {
+        document.getElementById("aiModal")?.classList.remove("hidden");
+        document.getElementById("aiInputText")?.focus();
+    });
+    document.getElementById("btnCloseAiModal")?.addEventListener("click", () => {
+        document.getElementById("aiModal")?.classList.add("hidden");
+    });
+    document.getElementById("btnCancelAi")?.addEventListener("click", () => {
+        document.getElementById("aiModal")?.classList.add("hidden");
+    });
+    document.getElementById("btnRunAiExtract")?.addEventListener("click", runAiExtract);
+
+    document.addEventListener("click", (e) => {
+        if (!document.getElementById("mentionPopup")?.contains(e.target)) {
+            hideMentionPopup();
+        }
+        if (!e.target.closest(".task-item") && !document.getElementById("focusOverlay")?.contains(e.target) && !isBoxSelecting) {
+            if (!e.ctrlKey && !e.metaKey && !e.shiftKey) {
+                clearRowSelection();
+            }
+        }
+    });
+}
+
+// --- グローバルショートカット ---
+function setupGlobalShortcuts() {
+    window.addEventListener("keydown", (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey) {
+            if (document.activeElement.tagName !== "INPUT" || selectedTaskId) {
+                e.preventDefault();
+                undo();
+            }
+        }
+        else if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === "y" || (e.key.toLowerCase() === "z" && e.shiftKey))) {
+            e.preventDefault();
+            redo();
+        }
+        else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+            e.preventDefault();
+            saveFileData(true);
+        }
+        else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "f") {
+            e.preventDefault();
+            openFocusMode();
+        }
+        else if (e.key === "Escape") {
+            closeFocusMode();
+            clearRowSelection();
+        }
+        
+        // 複数選択 or 単一選択行のキー操作 (フォーカスがinput外の時)
+        if (selectedTaskIds.size > 0 && document.activeElement.tagName !== "INPUT") {
+            if (e.key === "Delete" || e.key === "Backspace") {
+                e.preventDefault();
+                pushHistory();
+                const idsToDelete = Array.from(selectedTaskIds);
+                idsToDelete.forEach(id => removeTaskById(id));
+                if (taskTree.length === 0) {
+                    taskTree = [{ id: generateId(), text: "", completed: false, children: [] }];
+                }
+                clearRowSelection();
+                renderTree();
+                renderActiveMindmap();
+                saveFileData();
+                showToast("選択したタスクを削除しました", "info");
+            }
+            else if (e.key === "Enter") {
+                e.preventDefault();
+                if (selectedTaskId) {
+                    const task = findTaskById(selectedTaskId);
+                    if (task && !task.text.trim()) {
+                        focusTaskInput(selectedTaskId);
+                    } else {
+                        insertNewTaskAfter(selectedTaskId);
+                    }
+                }
+            }
+            else if (e.key === "F2" && selectedTaskId) {
+                e.preventDefault();
+                focusTaskInput(selectedTaskId);
+            }
+            else if (e.key === "Tab" && !e.shiftKey && selectedTaskId) {
+                e.preventDefault();
+                indentTask(selectedTaskId);
+            }
+            else if (e.key === "Tab" && e.shiftKey && selectedTaskId) {
+                e.preventDefault();
+                outdentTask(selectedTaskId);
+            }
+            else if (e.key === "ArrowDown" && selectedTaskId) {
+                e.preventDefault();
+                navigateSelectedRow(1);
+            }
+            else if (e.key === "ArrowUp" && selectedTaskId) {
+                e.preventDefault();
+                navigateSelectedRow(-1);
+            }
+        }
+    });
+}
+
+// --- 🧠 画面表示モード管理 (リスト / 全画面マインドマップ) ---
+function setupMindmapEvents() {
+    document.getElementById("btnViewList")?.addEventListener("click", () => setViewMode("list"));
+    document.getElementById("btnViewMindmap")?.addEventListener("click", () => setViewMode("mindmap"));
+    document.getElementById("btnCloseMindmap")?.addEventListener("click", () => setViewMode("list"));
+    
+    document.getElementById("btnFitMindmap")?.addEventListener("click", () => {
+        if (fullMarkmapInstance) fullMarkmapInstance.fit();
+    });
+
+    document.getElementById("btnAddRootFromMindmap")?.addEventListener("click", () => {
+        pushHistory();
+        const newTask = { id: generateId(), text: "新規タスク", completed: false, children: [] };
+        taskTree.push(newTask);
+        renderTree();
+        saveFileData();
+        renderActiveMindmap(newTask.id);
+    });
+}
+
+function setViewMode(mode) {
+    currentViewMode = mode;
+    collectTreeData();
+
+    const mainEl = document.getElementById("mainContent");
+    const fullMindmapContainer = document.getElementById("mindmapContainer");
+    const btnList = document.getElementById("btnViewList");
+    const btnMap = document.getElementById("btnViewMindmap");
+
+    const activeBtnClass = "px-2 py-0.5 rounded-md font-semibold text-indigo-700 bg-white shadow-xs transition flex items-center space-x-1";
+    const inactiveBtnClass = "px-2 py-0.5 rounded-md font-medium text-slate-600 hover:text-indigo-600 transition flex items-center space-x-1";
+    
+    if (btnList) btnList.className = mode === "list" ? activeBtnClass : inactiveBtnClass;
+    if (btnMap) btnMap.className = mode === "mindmap" ? activeBtnClass : inactiveBtnClass;
+
+    if (mode === "list") {
+        fullMindmapContainer?.classList.add("hidden");
+    } else if (mode === "mindmap") {
+        fullMindmapContainer?.classList.remove("hidden");
+        setTimeout(() => {
+            renderFullMindmap();
+        }, 50);
+    }
+}
+
+function renderActiveMindmap(focusTaskId = null) {
+    if (currentViewMode === "mindmap") {
+        renderFullMindmap(focusTaskId);
+    }
+}
+
+function renderFullMindmap(focusTaskId = null) {
+    const svgEl = document.getElementById("fullMindmapSvg");
+    if (!svgEl) return;
+    fullMarkmapInstance = renderMindmapCore(svgEl, fullMarkmapInstance, focusTaskId);
+}
+
+// マインドマップ共通描画コアエンジン
+function renderMindmapCore(svgEl, instanceRef, focusTaskId = null) {
+    let md = `# <span class="font-bold text-indigo-700">${currentFileName || "タスク一覧"}</span>\n`;
+    
+    function buildMd(items, depth = 0) {
+        items.forEach(item => {
+            if (!item.text && item.text !== "") return;
+            const indent = "  ".repeat(depth);
+            const safeText = (item.text || "タスク名を入力").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+            const checkedAttr = item.completed ? "checked" : "";
+            
+            let classes = ["mm-text", "outline-none", "px-1", "rounded", "hover:ring-1", "hover:ring-indigo-300", "focus:ring-2", "focus:ring-indigo-500", "focus:bg-white"];
+            if (item.completed) {
+                classes.push("line-through", "text-slate-400");
+            } else {
+                classes.push("font-medium");
+                if (item.isRed) classes.push("text-red-600");
+                else if (item.url) classes.push("text-blue-600");
+                else classes.push("text-slate-800");
+            }
+            if (item.isBold) classes.push("font-bold");
+            if (item.isUnderline) classes.push("underline");
+            
+            const classStr = classes.join(" ");
+
+            let linkBtn = "";
+            if (item.url) {
+                linkBtn = `<a href="${item.url}" target="_blank" class="mm-link-btn text-blue-500 hover:text-blue-700 ml-1 p-0.5" title="${item.url}" onclick="event.stopPropagation();"><i class="fa-solid fa-link text-[10px]"></i></a>`;
+            }
+
+            const htmlNode = `<span class="mm-node-box inline-flex items-center space-x-1.5 px-2 py-1 rounded-lg bg-white/90 shadow-xs hover:shadow-md transition-all group border border-slate-200/80 hover:border-indigo-400 cursor-grab active:cursor-grabbing" data-id="${item.id}" draggable="true"><input type="checkbox" class="mm-checkbox w-3.5 h-3.5 cursor-pointer accent-indigo-600 rounded" data-id="${item.id}" ${checkedAttr}><span class="${classStr}" contenteditable="true" data-id="${item.id}" spellcheck="false">${safeText}</span>${linkBtn}<button class="mm-del-btn opacity-0 group-hover:opacity-100 hover:text-rose-600 text-slate-400 p-0.5 ml-1 transition cursor-pointer rounded hover:bg-rose-50" data-id="${item.id}" title="このタスクを削除"><i class="fa-solid fa-trash-can text-[10px]"></i></button></span>`;
+
+            md += `${indent}- ${htmlNode}\n`;
+            if (item.children && item.children.length > 0) {
+                buildMd(item.children, depth + 1);
+            }
+        });
+    }
+    buildMd(taskTree);
+
+    if (window.markmap && window.markmap.Transformer && window.markmap.Markmap) {
+        try {
+            const transformer = new window.markmap.Transformer();
+            const { root } = transformer.transform(md);
+
+            if (instanceRef) {
+                instanceRef.setData(root);
+            } else {
+                svgEl.innerHTML = "";
+                instanceRef = window.markmap.Markmap.create(svgEl, {
+                    duration: 0, // スライドアニメーションなし（即時反映）
+                    nodeMinHeight: 26,
+                    spacingVertical: 14,
+                    spacingHorizontal: 80,
+                    paddingX: 12,
+                    autoFit: true
+                }, root);
+            }
+
+            setTimeout(() => {
+                bindDirectNodeEvents(svgEl, focusTaskId);
+            }, 50);
+
+        } catch (e) {
+            console.error("Markmap error:", e);
+        }
+    }
+    return instanceRef;
+}
+
+// 🎯 ノード自体のドラッグ＆ドロップ（並列 / 子タスク配置）
+let mmDraggedTaskId = null;
+let currentDropMode = null; // "child" | "above" | "below"
+
+function bindDirectNodeEvents(svgContainer, focusTaskId = null) {
+    const nodeBoxes = svgContainer.querySelectorAll(".mm-node-box");
+    nodeBoxes.forEach(box => {
+        const taskId = box.dataset.id;
+
+        box.addEventListener("mousedown", (e) => {
+            e.stopPropagation();
+            if (e.target.closest(".mm-text") || e.target.closest(".mm-del-btn") || e.target.closest(".mm-checkbox") || e.target.closest("a")) {
+                box.draggable = false;
+            } else {
+                box.draggable = true;
+            }
+        });
+
+        box.addEventListener("mouseup", () => {
+            box.draggable = true;
+        });
+
+        box.addEventListener("dragstart", (e) => {
+            e.stopPropagation();
+            mmDraggedTaskId = taskId;
+            box.style.opacity = "0.35";
+            e.dataTransfer.setData("text/plain", taskId);
+            e.dataTransfer.effectAllowed = "move";
+        });
+
+        box.addEventListener("dragend", (e) => {
+            e.stopPropagation();
+            box.style.opacity = "1";
+            mmDraggedTaskId = null;
+            currentDropMode = null;
+            svgContainer.querySelectorAll(".mm-node-box").forEach(b => {
+                b.classList.remove("mm-drop-as-child", "mm-drop-as-sibling-above", "mm-drop-as-sibling-below");
+            });
+        });
+
+        box.addEventListener("dragover", (e) => {
+            if (!mmDraggedTaskId || mmDraggedTaskId === taskId) return;
+            e.preventDefault();
+            e.stopPropagation();
+            e.dataTransfer.dropEffect = "move";
+
+            const rect = box.getBoundingClientRect();
+            const relY = (e.clientY - rect.top) / rect.height;
+
+            box.classList.remove("mm-drop-as-child", "mm-drop-as-sibling-above", "mm-drop-as-sibling-below");
+
+            if (relY < 0.25) {
+                currentDropMode = "above";
+                box.classList.add("mm-drop-as-sibling-above");
+            } else if (relY > 0.75) {
+                currentDropMode = "below";
+                box.classList.add("mm-drop-as-sibling-below");
+            } else {
+                currentDropMode = "child";
+                box.classList.add("mm-drop-as-child");
+            }
+        });
+
+        box.addEventListener("dragleave", (e) => {
+            e.stopPropagation();
+            box.classList.remove("mm-drop-as-child", "mm-drop-as-sibling-above", "mm-drop-as-sibling-below");
+        });
+
+        box.addEventListener("drop", (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            box.classList.remove("mm-drop-as-child", "mm-drop-as-sibling-above", "mm-drop-as-sibling-below");
+            if (!mmDraggedTaskId || mmDraggedTaskId === taskId) return;
+
+            pushHistory();
+            const movedTask = removeTaskById(mmDraggedTaskId);
+            if (!movedTask) return;
+
+            if (currentDropMode === "child") {
+                const targetTask = findTaskById(taskId);
+                if (targetTask) {
+                    if (!targetTask.children) targetTask.children = [];
+                    targetTask.children.push(movedTask);
+                    showToast("子タスクとして配置しました", "success");
+                }
+            } else if (currentDropMode === "above") {
+                function insertAbove(items) {
+                    for (let i = 0; i < items.length; i++) {
+                        if (items[i].id === taskId) {
+                            items.splice(i, 0, movedTask);
+                            return true;
+                        }
+                        if (items[i].children && insertAbove(items[i].children)) return true;
+                    }
+                    return false;
+                }
+                insertAbove(taskTree);
+                showToast("並列タスク（上）として配置しました", "success");
+            } else if (currentDropMode === "below") {
+                function insertBelow(items) {
+                    for (let i = 0; i < items.length; i++) {
+                        if (items[i].id === taskId) {
+                            items.splice(i + 1, 0, movedTask);
+                            return true;
+                        }
+                        if (items[i].children && insertBelow(items[i].children)) return true;
+                    }
+                    return false;
+                }
+                insertBelow(taskTree);
+                showToast("並列タスク（下）として配置しました", "success");
+            }
+
+            renderTree();
+            saveFileData();
+            renderActiveMindmap(movedTask.id);
+            mmDraggedTaskId = null;
+            currentDropMode = null;
+        });
+    });
+
+    // 2. テキスト直接入力 & ショートカット
+    const textEls = svgContainer.querySelectorAll(".mm-text");
+    textEls.forEach(el => {
+        const taskId = el.dataset.id;
+        const task = findTaskById(taskId);
+        if (!task) return;
+
+        let isNodeComposing = false;
+
+        el.addEventListener("mousedown", (e) => e.stopPropagation());
+        el.addEventListener("pointerdown", (e) => e.stopPropagation());
+        el.addEventListener("click", (e) => {
+            e.stopPropagation();
+            el.focus();
+        });
+
+        if (focusTaskId && taskId === focusTaskId) {
+            el.focus();
+            const range = document.createRange();
+            range.selectNodeContents(el);
+            const sel = window.getSelection();
+            sel.removeAllRanges();
+            sel.addRange(range);
+        }
+
+        el.addEventListener("compositionstart", () => {
+            isNodeComposing = true;
+        });
+        
+        el.addEventListener("compositionend", () => {
+            isNodeComposing = false;
+            syncText();
+        });
+
+        function syncText() {
+            let newText = el.textContent.trim();
+            const urlMatch = newText.match(/(https?:\/\/[^\s]+)/);
+            if (urlMatch) {
+                task.url = urlMatch[1];
+                newText = newText.replace(urlMatch[1], "").trim();
+                el.textContent = newText;
+            }
+            task.text = newText;
+            saveFileData();
+            const treeInput = document.querySelector(`.task-item[data-id="${taskId}"] .task-input`);
+            if (treeInput) {
+                treeInput.value = newText;
+                updateTaskInputStyles(treeInput, task);
+            }
+        }
+
+        el.addEventListener("input", () => {
+            if (!isNodeComposing) {
+                syncText();
+            }
+        });
+
+        el.addEventListener("keydown", (e) => {
+            if (isNodeComposing || e.isComposing) return;
+
+            // Shift+B: 太字
+            if (e.shiftKey && e.key.toLowerCase() === "b") {
+                e.preventDefault();
+                pushHistory();
+                task.isBold = !task.isBold;
+                renderTree();
+                saveFileData();
+                renderActiveMindmap(taskId);
+                showToast(task.isBold ? "太字を適用しました" : "太字を解除しました", "info");
+                return;
+            }
+            // Shift+U: 下線
+            if (e.shiftKey && e.key.toLowerCase() === "u") {
+                e.preventDefault();
+                pushHistory();
+                task.isUnderline = !task.isUnderline;
+                renderTree();
+                saveFileData();
+                renderActiveMindmap(taskId);
+                showToast(task.isUnderline ? "下線を適用しました" : "下線を解除しました", "info");
+                return;
+            }
+            // Shift+R: 赤文字
+            if (e.shiftKey && e.key.toLowerCase() === "r") {
+                e.preventDefault();
+                pushHistory();
+                task.isRed = !task.isRed;
+                renderTree();
+                saveFileData();
+                renderActiveMindmap(taskId);
+                showToast(task.isRed ? "赤文字を適用しました" : "赤文字を解除しました", "info");
+                return;
+            }
+
+            if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                if (!el.textContent.trim()) return; // 空の場合は連続追加しない
+                pushHistory();
+                const newTask = { id: generateId(), text: "", completed: false, children: [] };
+                
+                function insertSibling(items) {
+                    for (let i = 0; i < items.length; i++) {
+                        if (items[i].id === taskId) {
+                            items.splice(i + 1, 0, newTask);
+                            return true;
+                        }
+                        if (items[i].children && insertSibling(items[i].children)) return true;
+                    }
+                    return false;
+                }
+                insertSibling(taskTree);
+                renderTree();
+                saveFileData();
+                renderActiveMindmap(newTask.id);
+
+            } else if (e.key === "Tab") {
+                e.preventDefault();
+                pushHistory();
+                if (!task.children) task.children = [];
+                const newChild = { id: generateId(), text: "", completed: false, children: [] };
+                task.children.push(newChild);
+                renderTree();
+                saveFileData();
+                renderActiveMindmap(newChild.id);
+
+            } else if (e.key === "Backspace" && el.textContent.trim() === "") {
+                e.preventDefault();
+                pushHistory();
+                deleteTask(taskId);
+                renderActiveMindmap();
+            }
+        });
+
+        el.addEventListener("blur", () => {
+            let text = el.textContent.trim();
+            if (text === "") {
+                el.textContent = task.text || "タスク";
+                return;
+            }
+            
+            const urlMatch = text.match(/(https?:\/\/[^\s]+)/);
+            if (urlMatch) {
+                task.url = urlMatch[1];
+                text = text.replace(urlMatch[1], "").trim();
+                el.textContent = text;
+            }
+            
+            task.text = text;
+            saveFileData();
+            renderTree();
+            renderActiveMindmap();
+        });
+    });
+
+    // 3. 🗑️ 右側のゴミ箱ボタン
+    const delBtns = svgContainer.querySelectorAll(".mm-del-btn");
+    delBtns.forEach(btn => {
+        btn.addEventListener("mousedown", (e) => e.stopPropagation());
+        btn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            const taskId = btn.dataset.id;
+            pushHistory();
+            deleteTask(taskId);
+            renderActiveMindmap();
+            showToast("タスクを削除しました", "info");
+        });
+    });
+
+    // 4. ☑️ チェックボックス
+    const checkEls = svgContainer.querySelectorAll(".mm-checkbox");
+    checkEls.forEach(chk => {
+        chk.addEventListener("mousedown", (e) => e.stopPropagation());
+        chk.addEventListener("click", (e) => e.stopPropagation());
+        chk.addEventListener("change", (e) => {
+            e.stopPropagation();
+            const taskId = chk.dataset.id;
+            const task = findTaskById(taskId);
+            if (task) {
+                task.completed = chk.checked;
+                if (task.completed) triggerConfetti();
+                renderTree();
+                saveFileData();
+                renderActiveMindmap();
+            }
+        });
+    });
+}
+
+// --- 💡 AI壁打ち・ブレスト ---
+function setupBrainstormEvents() {
+    const btn = document.getElementById("btnBrainstorm");
+    if (btn) btn.addEventListener("click", openBrainstormModal);
+    
+    document.getElementById("btnCloseBrainstorm")?.addEventListener("click", () => {
+        document.getElementById("brainstormModal")?.classList.add("hidden");
+    });
+    document.getElementById("btnAddAllBrainstormIdeas")?.addEventListener("click", addAllBrainstormIdeas);
+}
+
+async function openBrainstormModal() {
+    collectTreeData();
+    let target = selectedTaskId ? findTaskById(selectedTaskId) : taskTree[0];
+    if (!target || !target.text) {
+        showToast("対象のタスクを選択してください", "info");
+        return;
+    }
+
+    currentBrainstormTaskId = target.id;
+    const titleEl = document.getElementById("brainstormTargetTitle");
+    if (titleEl) titleEl.textContent = `対象タスク: 『${target.text}』`;
+    const container = document.getElementById("brainstormIdeasContainer");
+    if (container) container.innerHTML = '<div class="text-center py-4 text-xs text-slate-400">AIが壁打ちアイデアを生成中...</div>';
+    document.getElementById("brainstormModal")?.classList.remove("hidden");
+
+    try {
+        const ideas = await TaskAI.brainstorm(target.text);
+        currentBrainstormIdeas = ideas || [];
+        if (container) {
+            container.innerHTML = "";
+            currentBrainstormIdeas.forEach((idea) => {
+                const card = document.createElement("div");
+                card.className = "p-2.5 bg-amber-50/60 border border-amber-200/80 rounded-xl text-xs text-amber-950 font-medium leading-relaxed";
+                card.textContent = idea;
+                container.appendChild(card);
+            });
+        }
+    } catch (e) {
+        if (container) container.innerHTML = '<div class="text-center py-4 text-xs text-rose-500">アイデアの生成に失敗しました</div>';
+    }
+}
+
+function addAllBrainstormIdeas() {
+    if (!currentBrainstormTaskId || currentBrainstormIdeas.length === 0) return;
+    const task = findTaskById(currentBrainstormTaskId);
+    if (task) {
+        if (!task.children) task.children = [];
+        currentBrainstormIdeas.forEach(idea => {
+            task.children.push({ id: generateId(), text: idea, completed: false, children: [] });
+        });
+        renderTree();
+        saveFileData();
+        document.getElementById("brainstormModal")?.classList.add("hidden");
+        showToast("アイデアをサブタスクに追加しました！", "success");
+        triggerConfetti();
+    }
+}
+
+// --- ⚙️ 設定モーダル (Gemini APIキー管理) ---
+function setupSettingsEvents() {
+    document.getElementById("btnSettings")?.addEventListener("click", openSettingsModal);
+    document.getElementById("btnCloseSettings")?.addEventListener("click", closeSettingsModal);
+    document.getElementById("btnCancelSettings")?.addEventListener("click", closeSettingsModal);
+    document.getElementById("btnSaveSettings")?.addEventListener("click", saveSettings);
+    checkApiKeyStatus();
+}
+
+async function checkApiKeyStatus() {
+    try {
+        const data = await TaskStorage.getConfig();
+        const statusEl = document.getElementById("apiKeyStatus");
+        if (!statusEl) return;
+        if (data.has_key) {
+            statusEl.textContent = `設定済 (${data.masked_key})`;
+            statusEl.className = "text-[11px] text-emerald-600 font-medium";
+        } else {
+            statusEl.textContent = "未設定（Gemini無料キー推奨）";
+            statusEl.className = "text-[11px] text-amber-600 font-medium";
+        }
+    } catch (e) {}
+}
+
+function openSettingsModal() {
+    document.getElementById("settingsModal")?.classList.remove("hidden");
+    checkApiKeyStatus();
+}
+
+function closeSettingsModal() {
+    document.getElementById("settingsModal")?.classList.add("hidden");
+    const input = document.getElementById("geminiApiKeyInput");
+    if (input) input.value = "";
+}
+
+async function saveSettings() {
+    const key = document.getElementById("geminiApiKeyInput")?.value.trim();
+    if (!key) {
+        showToast("APIキーを入力してください", "error");
+        return;
+    }
+
+    try {
+        await TaskStorage.saveConfig({ gemini_api_key: key });
+        showToast("Gemini APIキーを保存しました！AIの精度が最大化されました", "success");
+        closeSettingsModal();
+        checkApiKeyStatus();
+    } catch (e) {
+        showToast("設定の保存に失敗しました", "error");
+    }
+}
+
+// --- 🎧 集中アンビエントBGM ---
+const AMBIENT_SOUND_URLS = {
+    rain: "https://actions.google.com/sounds/v1/weather/rain_heavy.ogg",
+    fire: "https://actions.google.com/sounds/v1/ambiences/fireplace.ogg",
+    cafe: "https://actions.google.com/sounds/v1/ambiences/coffee_shop.ogg"
+};
+
+function playAmbientSound(type) {
+    if (ambientAudioEl) {
+        ambientAudioEl.pause();
+        ambientAudioEl = null;
+    }
+
+    currentBgmType = type;
+    const btn = document.getElementById("btnBgm");
+
+    if (type === "none") {
+        if (btn) btn.className = "p-1.5 text-slate-500 hover:text-purple-600 hover:bg-purple-50 rounded-md transition text-xs";
+        showToast("BGMを停止しました", "info");
+        return;
+    }
+
+    const soundUrl = AMBIENT_SOUND_URLS[type];
+    if (!soundUrl) return;
+
+    ambientAudioEl = new Audio(soundUrl);
+    ambientAudioEl.loop = true;
+    ambientAudioEl.volume = 0.35;
+    ambientAudioEl.play().catch(() => {
+        showToast("音声再生がブロックされました。画面をクリックしてください", "info");
+    });
+
+    if (btn) btn.className = "p-1.5 text-purple-600 bg-purple-100/80 rounded-md transition text-xs ring-2 ring-purple-400";
+    showToast(`🎧 アンビエントBGM再生中: ${type === "rain" ? '🌧️ 雨の音' : (type === 'fire' ? '🔥 焚き火' : '☕ カフェ')}`, "success");
+}
+
+// --- 🎯 シングル・フォーカスモード ---
+function setupFocusModeEvents() {
+    document.getElementById("btnCloseFocus")?.addEventListener("click", closeFocusMode);
+    document.getElementById("btnTogglePomodoro")?.addEventListener("click", togglePomodoro);
+    document.getElementById("btnResetPomodoro")?.addEventListener("click", resetPomodoro);
+    document.getElementById("btnCompleteFocusTask")?.addEventListener("click", completeCurrentFocusTask);
+}
+
+function openFocusMode() {
+    collectTreeData();
+    let target = selectedTaskId ? findTaskById(selectedTaskId) : findFirstIncompleteTask(taskTree);
+
+    if (!target) {
+        showToast("集中する未完了タスクがありません", "info");
+        return;
+    }
+
+    currentFocusTaskId = target.id;
+    const txtEl = document.getElementById("focusTaskText");
+    if (txtEl) txtEl.textContent = target.text || "（無題タスク）";
+    document.getElementById("focusOverlay")?.classList.remove("hidden");
+    resetPomodoro();
+}
+
+function closeFocusMode() {
+    document.getElementById("focusOverlay")?.classList.add("hidden");
+    if (pomodoroInterval) {
+        clearInterval(pomodoroInterval);
+        pomodoroInterval = null;
+        isPomodoroRunning = false;
+    }
+}
+
+function togglePomodoro() {
+    const btn = document.getElementById("btnTogglePomodoro");
+    const btnText = document.getElementById("pomodoroBtnText");
+    const icon = btn?.querySelector("i");
+
+    if (isPomodoroRunning) {
+        clearInterval(pomodoroInterval);
+        isPomodoroRunning = false;
+        if (btnText) btnText.textContent = "再開";
+        if (icon) icon.className = "fa-solid fa-play";
+        if (btn) btn.className = "px-5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-xl text-xs shadow-lg shadow-indigo-600/30 transition flex items-center space-x-1.5";
+    } else {
+        isPomodoroRunning = true;
+        if (btnText) btnText.textContent = "一時停止";
+        if (icon) icon.className = "fa-solid fa-pause";
+        if (btn) btn.className = "px-5 py-2 bg-amber-600 hover:bg-amber-500 text-white font-bold rounded-xl text-xs shadow-lg shadow-amber-600/30 transition flex items-center space-x-1.5";
+        
+        pomodoroInterval = setInterval(() => {
+            if (pomodoroRemaining > 0) {
+                pomodoroRemaining--;
+                updatePomodoroDisplay();
+            } else {
+                clearInterval(pomodoroInterval);
+                isPomodoroRunning = false;
+                triggerConfetti();
+                showToast("🎉 25分のポモドーロ集中タイム終了！休憩しましょう", "success");
+            }
+        }, 1000);
+    }
+}
+
+function resetPomodoro() {
+    if (pomodoroInterval) clearInterval(pomodoroInterval);
+    isPomodoroRunning = false;
+    pomodoroRemaining = 25 * 60;
+    updatePomodoroDisplay();
+    const btnText = document.getElementById("pomodoroBtnText");
+    if (btnText) btnText.textContent = "集中スタート";
+    const btn = document.getElementById("btnTogglePomodoro");
+    if (btn) {
+        const icon = btn.querySelector("i");
+        if (icon) icon.className = "fa-solid fa-play";
+        btn.className = "px-5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-xl text-xs shadow-lg shadow-indigo-600/30 transition flex items-center space-x-1.5";
+    }
+}
+
+function updatePomodoroDisplay() {
+    const m = Math.floor(pomodoroRemaining / 60).toString().padStart(2, '0');
+    const s = (pomodoroRemaining % 60).toString().padStart(2, '0');
+    const timerEl = document.getElementById("pomodoroTimer");
+    if (timerEl) timerEl.textContent = `${m}:${s}`;
+}
+
+function completeCurrentFocusTask() {
+    if (!currentFocusTaskId) return;
+    const task = findTaskById(currentFocusTaskId);
+    if (task) {
+        task.completed = true;
+        triggerConfetti();
+        renderTree();
+        saveFileData();
+    }
+    
+    const nextTask = findFirstIncompleteTask(taskTree);
+    if (nextTask) {
+        currentFocusTaskId = nextTask.id;
+        const txtEl = document.getElementById("focusTaskText");
+        if (txtEl) txtEl.textContent = nextTask.text || "（無題タスク）";
+        resetPomodoro();
+        showToast("ナイス完了！次のタスクへ進みます", "success");
+    } else {
+        closeFocusMode();
+        showToast("🎉 おめでとうございます！すべてのタスクが完了しました！", "success");
+    }
+}
+
+function findFirstIncompleteTask(items) {
+    for (let item of items) {
+        if (!item.completed && item.text && item.text.trim()) return item;
+        if (item.children && item.children.length > 0) {
+            const found = findFirstIncompleteTask(item.children);
+            if (found) return found;
+        }
+    }
+    return null;
+}
+
+// --- 📢 Slack/Teamsチャット投稿文 ---
+function openChatShareModal() {
+    collectTreeData();
+    let total = 0;
+    let completedCount = 0;
+    let completedList = [];
+    let activeList = [];
+
+    function traverse(items, depth = 0) {
+        items.forEach(t => {
+            if (!t.text || !t.text.trim()) return;
+            total++;
+            const indent = "  ".repeat(depth);
+            if (t.completed) {
+                completedCount++;
+                completedList.push(`${indent}✅ ${t.text}`);
+            } else {
+                activeList.push(`${indent}⬜ ${t.text}`);
+            }
+            if (t.children && t.children.length > 0) {
+                traverse(t.children, depth + 1);
+            }
+        });
+    }
+    traverse(taskTree);
+
+    const nowStr = new Date().toLocaleDateString('ja-JP', { month: 'numeric', day: 'numeric', weekday: 'short' });
+    let text = `【タスク進捗報告】 ${currentFileName} (${nowStr})\n`;
+    text += `進捗率: ${total > 0 ? Math.round((completedCount / total) * 100) : 0}% (${completedCount}/${total} 完了)\n\n`;
+
+    if (completedList.length > 0) {
+        text += `■ 本日の完了タスク\n${completedList.join('\n')}\n\n`;
+    }
+    if (activeList.length > 0) {
+        text += `■ 進行中 / ネクストアクション\n${activeList.join('\n')}\n\n`;
+    }
+    text += `──────────────\nTaskFlowより共有`;
+
+    const txtArea = document.getElementById("chatShareText");
+    if (txtArea) txtArea.value = text;
+    document.getElementById("chatShareModal")?.classList.remove("hidden");
+}
+
+function copyChatShareText() {
+    const txt = document.getElementById("chatShareText")?.value;
+    if (txt && navigator.clipboard) {
+        navigator.clipboard.writeText(txt);
+        showToast("📋 チャット用テキストをコピーしました！Slack/Teamsに貼り付けできます", "success");
+    }
+    document.getElementById("chatShareModal")?.classList.add("hidden");
+}
+
+// --- 📊 AI日報生成 ---
+async function generateDailyReport() {
+    collectTreeData();
+    showToast("AIが本日の日報を自動生成中...", "info");
+    
+    try {
+        const report = await TaskAI.dailyReport(taskTree, currentFileName);
+        if (report) {
+            const txtEl = document.getElementById("dailyReportText");
+            if (txtEl) txtEl.value = report;
+            document.getElementById("dailyReportModal")?.classList.remove("hidden");
+            showToast("AI日報を生成しました！", "success");
+        }
+    } catch (e) {
+        showToast("日報生成に失敗しました", "error");
+    }
+}
+
+function copyDailyReportText() {
+    const txt = document.getElementById("dailyReportText")?.value;
+    if (txt && navigator.clipboard) {
+        navigator.clipboard.writeText(txt);
+        showToast("📋 日報をクリップボードにコピーしました！", "success");
+    }
+    document.getElementById("dailyReportModal")?.classList.add("hidden");
+}
+
+// --- ⚡ 優先度仕分け ---
+async function runPrioritySort() {
+    collectTreeData();
+    showToast("AIがタスクの優先度を仕分け中...", "info");
+    
+    try {
+        const data = await TaskAI.prioritySort(taskTree);
+        if (data.sorted_tasks && data.sorted_tasks.length > 0) {
+            pushHistory();
+            taskTree = data.sorted_tasks.map(txt => ({
+                id: generateId(),
+                text: txt,
+                completed: false,
+                children: []
+            }));
+            renderTree();
+            saveFileData();
+            showToast("⚡ 優先度（緊急度×重要度）で並び替えました！", "success");
+            triggerConfetti();
+        }
+    } catch (e) {
+        showToast("優先度仕分けに失敗しました", "error");
+    }
+}
+
+// --- 🎙️ 音声入力 ---
+function startVoiceRecognition() {
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+        showToast("お使いのブラウザは音声認識に対応していません", "error");
+        return;
+    }
+
+    const recognition = new SpeechRecognition();
+    recognition.lang = 'ja-JP';
+    recognition.interimResults = false;
+
+    showToast("🎙️ お話しください（タスクを自動追加します）...", "info");
+
+    recognition.onresult = (event) => {
+        const transcript = event.results[0][0].transcript;
+        if (transcript && transcript.trim()) {
+            pushHistory();
+            const newTask = {
+                id: generateId(),
+                text: transcript.trim(),
+                completed: false,
+                children: []
+            };
+            if (selectedTaskId) {
+                insertNewTaskAfter(selectedTaskId);
+                const item = findTaskById(selectedTaskId);
+                if (item) item.text = transcript.trim();
+            } else {
+                taskTree.push(newTask);
+            }
+            renderTree();
+            saveFileData();
+            showToast(`🎙️ 音声認識: 『${transcript}』を追加しました！`, "success");
+            triggerConfetti();
+        }
+    };
+
+    recognition.onerror = (event) => {
+        showToast(`音声認識エラー: ${event.error}`, "error");
+    };
+
+    recognition.start();
+}
+
+// --- API連携 ---
+async function loadFilesList() {
+    try {
+        const data = await TaskStorage.listFiles();
+        const selector = document.getElementById("fileSelector");
+        if (!selector) return;
+        selector.innerHTML = "";
+        
+        data.files.forEach(file => {
+            const opt = document.createElement("option");
+            opt.value = file;
+            opt.textContent = file;
+            selector.appendChild(opt);
+        });
+        
+        if (data.files.length > 0) {
+            currentFileName = data.files[0];
+            selector.value = currentFileName;
+            loadFileData(currentFileName);
+        }
+    } catch (e) {
+        showToast("ファイル一覧の取得に失敗しました", "error");
+    }
+}
+
+async function loadFileData(name) {
+    try {
+        const data = await TaskStorage.getFile(name);
+        currentFileName = data.name;
+        const titleEl = document.getElementById("currentTitle");
+        if (titleEl) titleEl.textContent = data.name;
+        const selector = document.getElementById("fileSelector");
+        if (selector) selector.value = data.name;
+        
+        if (Array.isArray(data.data)) {
+            taskTree = data.data;
+            snoozedTasks = [];
+        } else if (data.data && typeof data.data === "object") {
+            taskTree = data.data.tasks || [];
+            snoozedTasks = data.data.snoozed || [];
+        } else {
+            taskTree = [{ id: generateId(), text: "", completed: false, children: [] }];
+            snoozedTasks = [];
+        }
+
+        if (taskTree.length === 0) {
+            taskTree = [{ id: generateId(), text: "", completed: false, children: [] }];
+        }
+        
+        cleanExpiredSnoozedTasks();
+        renderTree();
+        renderSnoozedTasks();
+        
+        historyStack = [JSON.stringify({ tasks: taskTree, snoozed: snoozedTasks })];
+        redoStack = [];
+    } catch (e) {
+        showToast("データの読み込みに失敗しました", "error");
+    }
+}
+
+async function saveFileData(showNotification = false, recordHistory = true) {
+    collectTreeData();
+    if (recordHistory) {
+        pushHistory();
+    }
+
+    const payload = {
+        name: currentFileName,
+        data: {
+            tasks: taskTree,
+            snoozed: snoozedTasks
+        }
+    };
+    
+    try {
+        await TaskStorage.saveFile(payload.name, payload.data);
+        if (showNotification) {
+            showToast("保存しました！", "success");
+            const status = document.getElementById("saveStatus");
+            if (status) {
+                status.style.opacity = "1";
+                setTimeout(() => status.style.opacity = "0", 2500);
+            }
+        }
+    } catch (e) {
+        showToast("保存に失敗しました", "error");
+    }
+}
+
+// --- 新規ファイル・全クリア・完了タスク削除 ---
+async function createNewFile() {
+    const name = await showCustomPrompt("新しいタスクリスト", "リストの名前を入力してください");
+    if (!name || !name.trim()) return;
+    
+    try {
+        await TaskStorage.createFile(name.trim());
+        await loadFilesList();
+        const selector = document.getElementById("fileSelector");
+        if (selector) selector.value = name.trim();
+        loadFileData(name.trim());
+        showToast(`リスト「${name.trim()}」を作成しました`, "success");
+    } catch (e) {
+        showToast("作成に失敗しました", "error");
+    }
+}
+
+async function deleteCompletedTasks() {
+    pushHistory();
+    function removeCompleted(items) {
+        for (let i = items.length - 1; i >= 0; i--) {
+            if (items[i].completed) {
+                items.splice(i, 1);
+            } else if (items[i].children && items[i].children.length > 0) {
+                removeCompleted(items[i].children);
+            }
+        }
+    }
+    removeCompleted(taskTree);
+    if (taskTree.length === 0) {
+        taskTree = [{ id: generateId(), text: "", completed: false, children: [] }];
+    }
+    clearRowSelection();
+    renderTree();
+    renderActiveMindmap();
+    saveFileData();
+    showToast("完了済みタスクを削除しました", "info");
+}
+
+async function clearAllTasks() {
+    const confirmed = await showCustomConfirm(
+        "タスクの一括全消去",
+        `現在のリスト「${currentFileName}」のタスクをすべて消去して、真っ新にしますか？\n（※Ctrl+Zでいつでも元に戻せます）`
+    );
+    if (confirmed) {
+        pushHistory();
+        taskTree = [{ id: generateId(), text: "", completed: false, children: [] }];
+        clearRowSelection();
+        renderTree();
+        renderActiveMindmap();
+        saveFileData();
+        focusTaskInput(taskTree[0].id);
+        showToast("タスクを全消去しました（真っ新な状態です）", "info");
+    }
+}
+
+// --- 共有リンク発行 ---
+async function copyShareLink() {
+    collectTreeData();
+    try {
+        const md = await TaskStorage.exportAsMarkdown(currentFileName);
+        if (navigator.clipboard) {
+            await navigator.clipboard.writeText(md);
+        }
+        showToast("📋 タスク一覧をクリップボードにコピーしました！", "success");
+        triggerConfetti();
+    } catch (e) {
+        showToast("共有に失敗しました", "error");
+    }
+}
+
+async function openStorageFolder() {
+    // サーバーレスモード: データはブラウザ内 IndexedDB に保存
+    // Tauri版ではネイティブ API で開く
+    if (window.__TAURI__) {
+        try {
+            await window.__TAURI__.shell.open(".");
+        } catch (e) {
+            showToast("フォルダを開けませんでした", "error");
+        }
+    } else {
+        showToast("データはブラウザのローカルストレージに保存されています", "info");
+    }
+}
+
+// --- ツリー描画 ---
+function renderTree() {
+    const container = document.getElementById("treeContainer");
+    if (!container) return;
+    container.innerHTML = "";
+    taskTree.forEach((item, index) => {
+        container.appendChild(createTaskElement(item, null, index));
+    });
+
+    // 最下部「+ タスクを追加」ボタン
+    const addBtnRow = document.createElement("div");
+    addBtnRow.className = "mt-3 pt-1 flex items-center";
+    addBtnRow.innerHTML = `
+        <button id="btnAddNewRootTask" class="flex items-center space-x-1.5 px-2.5 py-1 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg text-xs font-semibold transition group">
+            <div class="w-5 h-5 rounded-full bg-slate-100 group-hover:bg-indigo-100 flex items-center justify-center text-slate-400 group-hover:text-indigo-600 transition">
+                <i class="fa-solid fa-plus text-[10px]"></i>
+            </div>
+            <span>タスクを追加</span>
+        </button>
+    `;
+    addBtnRow.querySelector("button")?.addEventListener("click", () => {
+        pushHistory();
+        const newTask = { id: generateId(), text: "", completed: false, children: [] };
+        taskTree.push(newTask);
+        renderTree();
+        focusTaskInput(newTask.id);
+        saveFileData();
+    });
+    container.appendChild(addBtnRow);
+}
+
+function updateTaskInputStyles(input, task) {
+    let styles = `task-input font-medium ${task.completed ? "completed" : ""} `;
+    if (task.completed) {
+        styles += "text-slate-400 ";
+    } else {
+        if (task.isRed) styles += "text-red-600 ";
+        else if (task.url) styles += "text-blue-600 ";
+        else styles += "text-slate-700 ";
+    }
+    if (task.isBold) styles += "font-bold ";
+    if (task.isUnderline) styles += "underline ";
+    input.className = styles;
+}
+
+function createTaskElement(task, parent, index) {
+    const wrapper = document.createElement("div");
+    if (parent === null && index > 0) {
+        wrapper.className = "flex flex-col mt-3 pt-2 border-t border-slate-200/60";
+    } else {
+        wrapper.className = "flex flex-col";
+    }
+    wrapper.dataset.id = task.id;
+
+    const row = document.createElement("div");
+    row.className = `task-item flex items-center space-x-1.5 py-0.5 px-1.5 rounded hover:bg-slate-100/90 group relative cursor-grab active:cursor-grabbing ${selectedTaskIds.has(task.id) ? 'selected-row' : ''}`;
+    row.dataset.id = task.id;
+    row.draggable = true;
+
+    row.addEventListener("click", (e) => {
+        if (e.target.tagName !== "INPUT" && !e.target.closest("button") && !e.target.closest("a")) {
+            selectRow(task.id, e.ctrlKey || e.metaKey || e.shiftKey);
+        }
+    });
+
+    row.addEventListener("mousedown", (e) => {
+        if (e.target.tagName === "INPUT") {
+            row.draggable = false;
+        } else {
+            row.draggable = true;
+        }
+    });
+    row.addEventListener("mouseup", () => {
+        row.draggable = true;
+    });
+
+    setupDragEvents(row, row, task.id);
+
+    const handle = document.createElement("div");
+    handle.className = "drag-handle text-slate-300 hover:text-slate-500 py-0.5 px-1 select-none flex items-center shrink-0";
+    handle.innerHTML = '<i class="fa-solid fa-grip-vertical text-[10px]"></i>';
+
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = !!task.completed;
+    checkbox.className = "w-3.5 h-3.5 rounded text-indigo-600 border-slate-300 focus:ring-indigo-500 cursor-pointer";
+    checkbox.addEventListener("change", () => {
+        task.completed = checkbox.checked;
+        updateTaskInputStyles(input, task);
+        if (task.completed) {
+            triggerConfetti();
+        }
+        renderActiveMindmap();
+        saveFileData();
+    });
+
+    const input = document.createElement("input");
+    input.type = "text";
+    updateTaskInputStyles(input, task);
+    input.placeholder = "タスクを入力 (@で検索、#タグ、Tabで階層化)...";
+    input.value = task.text || "";
+    input.draggable = false;
+
+    const badgesContainer = document.createElement("div");
+    badgesContainer.className = "flex items-center space-x-1 shrink-0";
+    renderBadges(badgesContainer, task.text || "", task);
+
+    setupInputEvents(input, badgesContainer, task, parent, index);
+
+    const actionGroup = document.createElement("div");
+    actionGroup.className = "action-btn flex items-center space-x-0.5 pl-1 select-none";
+
+    const btnCalendar = document.createElement("button");
+    btnCalendar.className = "p-1 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded text-[11px] transition";
+    btnCalendar.title = "📅 Googleカレンダーに予定登録";
+    btnCalendar.innerHTML = '<i class="fa-regular fa-calendar-plus"></i>';
+    btnCalendar.addEventListener("click", (e) => {
+        e.stopPropagation();
+        addToGoogleCalendar(task.text);
+    });
+
+    const btnSnooze = document.createElement("button");
+    btnSnooze.className = "p-1 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded text-[11px] transition";
+    btnSnooze.title = "⏳ 一時保留（3時間後に自動消滅）";
+    btnSnooze.innerHTML = '<i class="fa-solid fa-hourglass-half"></i>';
+    btnSnooze.addEventListener("click", (e) => {
+        e.stopPropagation();
+        snoozeTask(task.id);
+    });
+
+    const btnAi = document.createElement("button");
+    btnAi.className = "p-1 text-slate-400 hover:text-purple-600 hover:bg-purple-50 rounded text-[11px] transition";
+    btnAi.title = "🤖 AIでサブタスクに自動分解";
+    btnAi.innerHTML = '<i class="fa-solid fa-wand-magic-sparkles"></i>';
+    btnAi.addEventListener("click", (e) => {
+        e.stopPropagation();
+        decomposeTaskWithAi(task);
+    });
+
+    const btnDel = document.createElement("button");
+    btnDel.className = "p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded text-[11px] transition";
+    btnDel.title = "削除";
+    btnDel.innerHTML = '<i class="fa-solid fa-trash-can"></i>';
+    btnDel.addEventListener("click", (e) => {
+        e.stopPropagation();
+        pushHistory();
+        deleteTask(task.id);
+        renderActiveMindmap();
+    });
+
+    actionGroup.appendChild(btnCalendar);
+    actionGroup.appendChild(btnSnooze);
+    actionGroup.appendChild(btnAi);
+    actionGroup.appendChild(btnDel);
+
+    row.appendChild(handle);
+    row.appendChild(checkbox);
+    row.appendChild(input);
+    row.appendChild(badgesContainer);
+    row.appendChild(actionGroup);
+    wrapper.appendChild(row);
+
+    if (task.image) {
+        const imgContainer = document.createElement("div");
+        imgContainer.className = "ml-6 my-1 relative group inline-block";
+        const img = document.createElement("img");
+        img.src = task.image;
+        img.className = "max-w-xs md:max-w-sm rounded border border-slate-200 shadow-sm cursor-pointer";
+        img.addEventListener("click", () => window.open(task.image, '_blank'));
+        
+        const btnRemoveImg = document.createElement("button");
+        btnRemoveImg.className = "absolute top-1 right-1 p-0.5 bg-slate-900/70 hover:bg-slate-900 text-white rounded-full text-[9px] opacity-0 group-hover:opacity-100 transition";
+        btnRemoveImg.innerHTML = '<i class="fa-solid fa-xmark"></i>';
+        btnRemoveImg.addEventListener("click", (e) => {
+            e.stopPropagation();
+            task.image = null;
+            renderTree();
+            saveFileData();
+        });
+        
+        imgContainer.appendChild(img);
+        imgContainer.appendChild(btnRemoveImg);
+        wrapper.appendChild(imgContainer);
+    }
+
+    const childrenContainer = document.createElement("div");
+    childrenContainer.className = "children-container ml-5 pl-2 border-l-2 border-slate-100 space-y-0.5";
+    if (task.children && task.children.length > 0) {
+        task.children.forEach((child, cIdx) => {
+            childrenContainer.appendChild(createTaskElement(child, task, cIdx));
+        });
+    }
+    wrapper.appendChild(childrenContainer);
+
+    return wrapper;
+}
+
+// --- 行選択モード ---
+function selectRow(taskId, isMulti = false) {
+    if (!isMulti) {
+        clearRowSelection();
+    }
+    selectedTaskId = taskId;
+    if (selectedTaskIds.has(taskId) && isMulti) {
+        selectedTaskIds.delete(taskId);
+        const row = document.querySelector(`.task-item[data-id="${taskId}"]`);
+        if (row) row.classList.remove("selected-row");
+    } else {
+        selectedTaskIds.add(taskId);
+        const row = document.querySelector(`.task-item[data-id="${taskId}"]`);
+        if (row) row.classList.add("selected-row");
+    }
+}
+
+function clearRowSelection() {
+    selectedTaskId = null;
+    selectedTaskIds.clear();
+    document.querySelectorAll(".task-item.selected-row").forEach(el => {
+        el.classList.remove("selected-row");
+    });
+}
+
+function navigateSelectedRow(direction) {
+    const allRows = Array.from(document.querySelectorAll(".task-item"));
+    const currentIdx = allRows.findIndex(r => r.dataset.id === selectedTaskId);
+    if (currentIdx !== -1) {
+        const nextIdx = currentIdx + direction;
+        if (nextIdx >= 0 && nextIdx < allRows.length) {
+            selectRow(allRows[nextIdx].dataset.id);
+        }
+    }
+}
+
+// --- Googleカレンダー追加 ---
+function addToGoogleCalendar(taskText) {
+    if (!taskText || !taskText.trim()) {
+        showToast("タスク名が空です", "error");
+        return;
+    }
+    const title = encodeURIComponent(taskText.trim());
+    const url = `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${title}&details=${encodeURIComponent("TaskFlowより登録")}`;
+    window.open(url, '_blank');
+    showToast("Googleカレンダーの予定作成画面を開きました", "info");
+}
+
+// --- 🏷️ スマートタグ ＆ バッジ描画 ---
+function renderBadges(container, text, taskObj = null) {
+    container.innerHTML = "";
+    if (!text && !taskObj) return;
+
+    // 1. #タグ（優先度・分類）
+    if (text) {
+        const tagMatches = text.match(/#([^\s#@]+)/g);
+        if (tagMatches) {
+            tagMatches.forEach(tag => {
+                const name = tag.substring(1);
+                const span = document.createElement("span");
+                let badgeClass = "tag-general";
+                if (name.includes("緊急") || name.includes("至急") || name.includes("高")) badgeClass = "tag-urgent";
+                else if (name.includes("重要") || name.includes("中")) badgeClass = "tag-important";
+                else if (name.includes("今日") || name.includes("本日")) badgeClass = "tag-today";
+
+                span.className = `tag-badge ${badgeClass}`;
+                span.innerHTML = `#${name}`;
+                container.appendChild(span);
+            });
+        }
+    }
+
+    // 2. URLリンクボタン（青色スマートバッジ）
+    if (taskObj && taskObj.url) {
+        const a = document.createElement("a");
+        a.href = taskObj.url;
+        a.target = "_blank";
+        a.className = "url-tag";
+        a.innerHTML = '<i class="fa-solid fa-link text-[9px]"></i><span>リンク</span>';
+        a.title = taskObj.url;
+        a.addEventListener("mousedown", e => e.stopPropagation());
+        a.addEventListener("click", e => e.stopPropagation());
+        container.appendChild(a);
+    }
+}
+
+async function openDriveFileByName(fileName) {
+    // サーバーレスモード: Google Drive 検索は将来の Google Drive API 統合で対応
+    // 現時点ではブラウザでGoogle Drive Webを開く
+    try {
+        const driveUrl = `https://drive.google.com/drive/search?q=${encodeURIComponent(fileName)}`;
+        window.open(driveUrl, "_blank");
+        showToast(`Google Driveで「${fileName}」を検索します`, "info");
+    } catch (e) {
+        showToast("ファイルを開けませんでした", "error");
+    }
+}
+
+// --- キーボード＆インライン編集イベント ---
+function setupInputEvents(input, badgesContainer, task, parent, index) {
+    let compositionJustEnded = false;
+
+    input.addEventListener("compositionstart", () => {
+        isComposing = true;
+    });
+
+    input.addEventListener("compositionend", () => {
+        isComposing = false;
+        compositionJustEnded = true;
+        setTimeout(() => {
+            compositionJustEnded = false;
+        }, 80);
+    });
+
+    input.addEventListener("blur", () => {
+        let text = input.value.trim();
+        const urlMatch = text.match(/(https?:\/\/[^\s]+)/);
+        if (urlMatch) {
+            task.url = urlMatch[1];
+            text = text.replace(urlMatch[1], "").trim();
+            input.value = text;
+        }
+        task.text = text;
+        updateTaskInputStyles(input, task);
+        renderBadges(badgesContainer, task.text, task);
+        saveFileData();
+        renderActiveMindmap();
+    });
+
+    input.addEventListener("input", () => {
+        task.text = input.value;
+        renderBadges(badgesContainer, task.text, task);
+        checkMentionTrigger(input);
+    });
+
+    input.addEventListener("paste", async (e) => {
+        const items = (e.clipboardData || e.originalEvent.clipboardData).items;
+        for (let item of items) {
+            if (item.type.indexOf("image") !== -1) {
+                e.preventDefault();
+                const blob = item.getAsFile();
+                const reader = new FileReader();
+                reader.onload = async (event) => {
+                    const base64Data = event.target.result;
+                    showToast("画像をアップロード中...", "info");
+                    try {
+                        const data = await TaskStorage.saveImage(base64Data);
+                        if (data.url) {
+                            task.image = data.url;
+                            renderTree();
+                            saveFileData();
+                            showToast("画像を保存して貼り付けました！", "success");
+                        }
+                    } catch (err) {
+                        showToast("画像保存に失敗しました", "error");
+                    }
+                };
+                reader.readAsDataURL(blob);
+                return;
+            }
+        }
+    });
+
+    input.addEventListener("keydown", (e) => {
+        if (isComposing || compositionJustEnded || e.isComposing || e.keyCode === 229) {
+            return;
+        }
+
+        // Shift+B: 太字トグル
+        if (e.shiftKey && e.key.toLowerCase() === "b") {
+            e.preventDefault();
+            pushHistory();
+            task.isBold = !task.isBold;
+            updateTaskInputStyles(input, task);
+            saveFileData();
+            renderActiveMindmap();
+            showToast(task.isBold ? "太字を適用しました" : "太字を解除しました", "info");
+            return;
+        }
+        // Shift+U: 下線トグル
+        if (e.shiftKey && e.key.toLowerCase() === "u") {
+            e.preventDefault();
+            pushHistory();
+            task.isUnderline = !task.isUnderline;
+            updateTaskInputStyles(input, task);
+            saveFileData();
+            renderActiveMindmap();
+            showToast(task.isUnderline ? "下線を適用しました" : "下線を解除しました", "info");
+            return;
+        }
+        // Shift+R: 赤文字トグル
+        if (e.shiftKey && e.key.toLowerCase() === "r") {
+            e.preventDefault();
+            pushHistory();
+            task.isRed = !task.isRed;
+            updateTaskInputStyles(input, task);
+            saveFileData();
+            renderActiveMindmap();
+            showToast(task.isRed ? "赤文字を適用しました" : "赤文字を解除しました", "info");
+            return;
+        }
+
+        if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            e.stopPropagation();
+            input.blur();
+            selectRow(task.id);
+            saveFileData();
+            return;
+        }
+        else if (e.key === "Enter" && e.shiftKey) {
+            e.preventDefault();
+            task.text = input.value.trim();
+            if (!task.text) return; // 空文字の場合は連続生成しない
+            insertNewTaskAfter(task.id);
+        }
+        else if (e.key === "Tab" && !e.shiftKey) {
+            e.preventDefault();
+            indentTask(task.id);
+        }
+        else if (e.key === "Tab" && e.shiftKey) {
+            e.preventDefault();
+            outdentTask(task.id);
+        }
+        else if (e.key === "Backspace" && input.value === "") {
+            e.preventDefault();
+            deleteTask(task.id);
+        }
+    });
+}
+
+// --- ドラッグ＆ドロップ ---
+function setupDragEvents(handle, row, taskId) {
+    handle.addEventListener("dragstart", (e) => {
+        draggedTaskId = taskId;
+        row.classList.add("dragging");
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", taskId);
+    });
+
+    handle.addEventListener("dragend", () => {
+        row.classList.remove("dragging");
+        clearDragStyles();
+        draggedTaskId = null;
+    });
+
+    row.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        if (!draggedTaskId || draggedTaskId === taskId) return;
+
+        const rect = row.getBoundingClientRect();
+        const relY = e.clientY - rect.top;
+        const relX = e.clientX - rect.left;
+        const height = rect.height;
+
+        clearDragStyles();
+        
+        if (relY < height * 0.30) {
+            row.classList.add("drag-over-top");
+        } else if (relY > height * 0.70) {
+            row.classList.add("drag-over-bottom");
+        } else if (relX > 45) {
+            row.classList.add("drag-over-child");
+        } else if (relX < 15) {
+            row.classList.add("drag-over-parent");
+        } else {
+            row.classList.add("drag-over-bottom");
+        }
+    });
+
+    row.addEventListener("dragleave", () => {
+        clearDragStyles();
+    });
+
+    row.addEventListener("drop", (e) => {
+        e.preventDefault();
+        if (!draggedTaskId || draggedTaskId === taskId) return;
+
+        const rect = row.getBoundingClientRect();
+        const relY = e.clientY - rect.top;
+        const relX = e.clientX - rect.left;
+        const height = rect.height;
+
+        let position = "after";
+        if (relY < height * 0.30) {
+            position = "before";
+        } else if (relY > height * 0.70) {
+            position = "after";
+        } else if (relX > 45) {
+            position = "child";
+        } else if (relX < 15) {
+            position = "parent";
+        } else {
+            position = "after";
+        }
+
+        moveTask(draggedTaskId, taskId, position);
+        clearDragStyles();
+    });
+}
+
+function clearDragStyles() {
+    document.querySelectorAll(".drag-over-top, .drag-over-bottom, .drag-over-child, .drag-over-parent").forEach(el => {
+        el.classList.remove("drag-over-top", "drag-over-bottom", "drag-over-child", "drag-over-parent");
+    });
+}
+
+// --- ⏳ 一時保留ゾーン ---
+function setupSnoozeDropZone() {
+    const zone = document.getElementById("snoozeContainer");
+    if (!zone) return;
+
+    zone.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        zone.classList.add("snooze-drop-active");
+    });
+
+    zone.addEventListener("dragleave", () => {
+        zone.classList.remove("snooze-drop-active");
+    });
+
+    zone.addEventListener("drop", (e) => {
+        e.preventDefault();
+        zone.classList.remove("snooze-drop-active");
+        if (draggedTaskId) {
+            snoozeTask(draggedTaskId);
+        }
+    });
+}
+
+function snoozeTask(taskId) {
+    let task = null;
+    let originalParentId = null;
+    let originalIndex = -1;
+
+    function extract(items, parent = null) {
+        for (let i = 0; i < items.length; i++) {
+            if (items[i].id === taskId) {
+                originalParentId = parent ? parent.id : null;
+                originalIndex = i;
+                [task] = items.splice(i, 1);
+                return true;
+            }
+            if (items[i].children && extract(items[i].children, items[i])) return true;
+        }
+        return false;
+    }
+    extract(taskTree);
+    if (!task) return;
+
+    task.snoozed_at = Date.now();
+    task.original_pos = {
+        parentId: originalParentId,
+        index: originalIndex
+    };
+
+    snoozedTasks.push(task);
+
+    if (taskTree.length === 0) {
+        taskTree = [{ id: generateId(), text: "", completed: false, children: [] }];
+    }
+
+    renderTree();
+    renderSnoozedTasks();
+    renderActiveMindmap();
+    saveFileData();
+    showToast("タスクを「一時保留」に移動しました（3時間後に自動消滅）", "info");
+}
+
+function renderSnoozedTasks() {
+    const container = document.getElementById("snoozeContainer");
+    if (!container) return;
+    container.innerHTML = "";
+
+    if (snoozedTasks.length === 0) {
+        container.innerHTML = '<div class="text-center py-1 text-xs text-amber-600/70">現在、保留中のタスクはありません</div>';
+        return;
+    }
+
+    snoozedTasks.forEach(task => {
+        const row = document.createElement("div");
+        row.className = "flex items-center justify-between py-1 px-2 bg-white rounded border border-amber-200 text-xs text-slate-700 shadow-sm";
+        
+        const elapsed = Date.now() - (task.snoozed_at || Date.now());
+        const total = 3 * 60 * 60 * 1000;
+        const remainingMs = Math.max(0, total - elapsed);
+        const remainingHours = Math.floor(remainingMs / (1000 * 60 * 60));
+        const remainingMinutes = Math.floor((remainingMs % (1000 * 60 * 60)) / (1000 * 60));
+
+        const leftSide = document.createElement("div");
+        leftSide.className = "flex items-center space-x-2 truncate";
+        leftSide.innerHTML = `
+            <span class="text-amber-500 font-bold"><i class="fa-solid fa-hourglass-half"></i></span>
+            <span class="truncate font-medium">${task.text || "（無題タスク）"}</span>
+        `;
+
+        const rightSide = document.createElement("div");
+        rightSide.className = "flex items-center space-x-2 shrink-0";
+        rightSide.innerHTML = `
+            <span class="text-[10px] text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded font-medium">消滅まで ${remainingHours}h ${remainingMinutes}m</span>
+            <button class="text-slate-400 hover:text-indigo-600 text-xs p-1" title="元の場所に戻す"><i class="fa-solid fa-arrow-rotate-left"></i></button>
+            <button class="text-slate-400 hover:text-rose-600 text-xs p-1" title="今すぐ削除"><i class="fa-solid fa-trash-can"></i></button>
+        `;
+
+        rightSide.children[1].addEventListener("click", () => {
+            unsnoozeTask(task.id);
+        });
+        rightSide.children[2].addEventListener("click", () => {
+            snoozedTasks = snoozedTasks.filter(t => t.id !== task.id);
+            renderSnoozedTasks();
+            saveFileData();
+        });
+
+        row.appendChild(leftSide);
+        row.appendChild(rightSide);
+        container.appendChild(row);
+    });
+}
+
+function unsnoozeTask(taskId) {
+    const idx = snoozedTasks.findIndex(t => t.id === taskId);
+    if (idx === -1) return;
+
+    const [task] = snoozedTasks.splice(idx, 1);
+    delete task.snoozed_at;
+    const pos = task.original_pos;
+    delete task.original_pos;
+
+    let restored = false;
+
+    if (pos) {
+        if (pos.parentId) {
+            const parent = findTaskById(pos.parentId);
+            if (parent) {
+                if (!parent.children) parent.children = [];
+                const insertIdx = Math.min(pos.index, parent.children.length);
+                parent.children.splice(insertIdx, 0, task);
+                restored = true;
+            }
+        } else {
+            const insertIdx = Math.min(pos.index, taskTree.length);
+            taskTree.splice(insertIdx, 0, task);
+            restored = true;
+        }
+    }
+
+    if (!restored) {
+        taskTree.push(task);
+    }
+
+    renderTree();
+    renderSnoozedTasks();
+    renderActiveMindmap();
+    saveFileData();
+    showToast("タスクを元の場所に戻しました！", "success");
+}
+
+function cleanExpiredSnoozedTasks() {
+    const total = 3 * 60 * 60 * 1000;
+    const now = Date.now();
+    const beforeCount = snoozedTasks.length;
+    snoozedTasks = snoozedTasks.filter(t => (now - (t.snoozed_at || now)) < total);
+    if (snoozedTasks.length < beforeCount) {
+        saveFileData();
+    }
+}
+
+function updateSnoozeTimers() {
+    cleanExpiredSnoozedTasks();
+    renderSnoozedTasks();
+}
+
+// --- ツリー操作関数 ---
+function insertNewTaskAfter(targetId) {
+    pushHistory();
+    const newTask = { id: generateId(), text: "", completed: false, children: [] };
+    function insert(items) {
+        for (let i = 0; i < items.length; i++) {
+            if (items[i].id === targetId) {
+                items.splice(i + 1, 0, newTask);
+                return true;
+            }
+            if (items[i].children && insert(items[i].children)) return true;
+        }
+        return false;
+    }
+    insert(taskTree);
+    renderTree();
+    renderActiveMindmap(newTask.id);
+    focusTaskInput(newTask.id);
+    saveFileData();
+}
+
+function indentTask(targetId) {
+    pushHistory();
+    function findAndIndent(items) {
+        for (let i = 0; i < items.length; i++) {
+            if (items[i].id === targetId) {
+                if (i > 0) {
+                    const prevSibling = items[i - 1];
+                    const [itemToMove] = items.splice(i, 1);
+                    if (!prevSibling.children) prevSibling.children = [];
+                    prevSibling.children.push(itemToMove);
+                    return true;
+                }
+                return false;
+            }
+            if (items[i].children && findAndIndent(items[i].children)) return true;
+        }
+        return false;
+    }
+    findAndIndent(taskTree);
+    renderTree();
+    renderActiveMindmap(targetId);
+    if (selectedTaskId) selectRow(targetId);
+    else focusTaskInput(targetId);
+    saveFileData();
+}
+
+function outdentTask(targetId) {
+    pushHistory();
+    function findAndOutdent(items, parent = null, grandParentItems = taskTree) {
+        for (let i = 0; i < items.length; i++) {
+            if (items[i].id === targetId) {
+                if (parent) {
+                    const [itemToMove] = items.splice(i, 1);
+                    const pIdx = grandParentItems.findIndex(p => p.id === parent.id);
+                    if (pIdx !== -1) {
+                        grandParentItems.splice(pIdx + 1, 0, itemToMove);
+                    } else {
+                        taskTree.push(itemToMove);
+                    }
+                    return true;
+                }
+                return false;
+            }
+            if (items[i].children && findAndOutdent(items[i].children, items[i], items)) return true;
+        }
+        return false;
+    }
+    findAndOutdent(taskTree);
+    renderTree();
+    renderActiveMindmap(targetId);
+    if (selectedTaskId) selectRow(targetId);
+    else focusTaskInput(targetId);
+    saveFileData();
+}
+
+function deleteTask(targetId) {
+    pushHistory();
+    removeTaskById(targetId);
+    if (taskTree.length === 0) {
+        taskTree = [{ id: generateId(), text: "", completed: false, children: [] }];
+    }
+    clearRowSelection();
+    renderTree();
+    renderActiveMindmap();
+    saveFileData();
+}
+
+function removeTaskById(targetId, items = taskTree) {
+    for (let i = 0; i < items.length; i++) {
+        if (items[i].id === targetId) {
+            return items.splice(i, 1)[0];
+        }
+        if (items[i].children) {
+            const res = removeTaskById(targetId, items[i].children);
+            if (res) return res;
+        }
+    }
+    return null;
+}
+
+function moveTask(draggedId, targetId, position) {
+    if (draggedId === targetId) return;
+    pushHistory();
+    const itemToMove = removeTaskById(draggedId);
+    if (!itemToMove) return;
+
+    function insert(items, parent = null, grandParentItems = taskTree) {
+        for (let i = 0; i < items.length; i++) {
+            if (items[i].id === targetId) {
+                if (position === "before") {
+                    items.splice(i, 0, itemToMove);
+                } else if (position === "after") {
+                    items.splice(i + 1, 0, itemToMove);
+                } else if (position === "child") {
+                    if (!items[i].children) items[i].children = [];
+                    items[i].children.push(itemToMove);
+                } else if (position === "parent") {
+                    if (parent) {
+                        const pIdx = grandParentItems.findIndex(p => p.id === parent.id);
+                        if (pIdx !== -1) {
+                            grandParentItems.splice(pIdx + 1, 0, itemToMove);
+                        } else {
+                            taskTree.push(itemToMove);
+                        }
+                    } else {
+                        items.splice(i + 1, 0, itemToMove);
+                    }
+                }
+                return true;
+            }
+            if (items[i].children && insert(items[i].children, items[i], items)) return true;
+        }
+        return false;
+    }
+    insert(taskTree);
+    renderTree();
+    renderActiveMindmap(draggedId);
+    saveFileData();
+}
+
+// --- @ メンション検索 ---
+function checkMentionTrigger(input) {
+    const text = input.value;
+    const atIndex = text.lastIndexOf("@");
+    if (atIndex !== -1 && (atIndex === text.length - 1 || text.slice(atIndex).indexOf(" ") === -1)) {
+        const query = text.slice(atIndex + 1);
+        searchDriveFiles(query, input);
+    } else {
+        hideMentionPopup();
+    }
+}
+
+async function searchDriveFiles(query, inputEl) {
+    // サーバーレスモード: Google Drive 検索は将来対応
+    // 現時点ではメンションポップアップに「Google Driveで検索」リンクを表示
+    const results = [{
+        name: `Google Driveで「${query}」を検索`,
+        path: `https://drive.google.com/drive/search?q=${encodeURIComponent(query)}`,
+        is_dir: false,
+        rel_path: ""
+    }];
+    showMentionPopup(results, inputEl);
+}
+
+function showMentionPopup(results, inputEl) {
+    const popup = document.getElementById("mentionPopup");
+    const container = document.getElementById("mentionResults");
+    if (!popup || !container) return;
+    container.innerHTML = "";
+
+    if (!results || results.length === 0) {
+        container.innerHTML = '<div class="px-2.5 py-1.5 text-xs text-slate-400">該当するファイルがありません</div>';
+    } else {
+        results.forEach(item => {
+            const row = document.createElement("div");
+            row.className = "px-2.5 py-1.5 text-xs hover:bg-indigo-50 cursor-pointer flex items-center justify-between text-slate-700 hover:text-indigo-600 transition";
+            row.innerHTML = `
+                <div class="flex items-center space-x-1.5 truncate">
+                    <i class="fa-solid ${item.is_dir ? 'fa-folder text-amber-500' : 'fa-file text-slate-400'} text-[11px]"></i>
+                    <span class="font-medium truncate">${item.name}</span>
+                </div>
+                <span class="text-[9px] text-slate-400 ml-1 shrink-0">${item.is_dir ? 'フォルダ' : 'ファイル'}</span>
+            `;
+            row.addEventListener("click", () => {
+                insertMentionTag(item, inputEl);
+                hideMentionPopup();
+            });
+            container.appendChild(row);
+        });
+    }
+
+    const rect = inputEl.getBoundingClientRect();
+    popup.style.top = `${rect.bottom + window.scrollY + 3}px`;
+    popup.style.left = `${rect.left + window.scrollX}px`;
+    popup.classList.remove("hidden");
+}
+
+function hideMentionPopup() {
+    document.getElementById("mentionPopup")?.classList.add("hidden");
+}
+
+function insertMentionTag(item, inputEl) {
+    const text = inputEl.value;
+    const atIndex = text.lastIndexOf("@");
+    const beforeAt = text.slice(0, atIndex);
+    inputEl.value = `${beforeAt}@${item.name} `;
+    inputEl.focus();
+    inputEl.dispatchEvent(new Event("input"));
+}
+
+// --- 🤖 AI分解・抽出 ---
+async function decomposeTaskWithAi(task) {
+    showToast("AIがタスクを分解中...", "info");
+    try {
+        const subtasks = await TaskAI.decompose(task.text);
+        if (subtasks && subtasks.length > 0) {
+            pushHistory();
+            if (!task.children) task.children = [];
+            subtasks.forEach(st => {
+                task.children.push({ id: generateId(), text: st, completed: false, children: [] });
+            });
+            renderTree();
+            renderActiveMindmap();
+            saveFileData();
+            showToast("サブタスクを自動生成しました！", "success");
+        }
+    } catch (e) {
+        showToast("AI分解に失敗しました", "error");
+    }
+}
+
+async function runAiExtract() {
+    const text = document.getElementById("aiInputText")?.value;
+    if (!text || !text.trim()) return;
+
+    showToast("AIが文章からタスクを抽出中...", "info");
+    try {
+        const tasks = await TaskAI.extract(text);
+        if (tasks && tasks.length > 0) {
+            pushHistory();
+            tasks.forEach(t => {
+                taskTree.push({ id: generateId(), text: t, completed: false, children: [] });
+            });
+            renderTree();
+            renderActiveMindmap();
+            saveFileData();
+            document.getElementById("aiModal")?.classList.add("hidden");
+            const inputEl = document.getElementById("aiInputText");
+            if (inputEl) inputEl.value = "";
+            showToast(`${tasks.length}件のタスクを抽出しました！`, "success");
+        }
+    } catch (e) {
+        showToast("タスク抽出に失敗しました", "error");
+    }
+}
+
+// --- カスタムモーダル ---
+function showCustomPrompt(title, desc) {
+    return new Promise((resolve) => {
+        const modal = document.getElementById("customPromptModal");
+        const titleEl = document.getElementById("customPromptTitle");
+        const descEl = document.getElementById("customPromptDesc");
+        const inputEl = document.getElementById("customPromptInput");
+        const btnOk = document.getElementById("btnCustomPromptOk");
+        const btnCancel = document.getElementById("btnCustomPromptCancel");
+
+        if (titleEl) titleEl.textContent = title;
+        if (descEl) descEl.textContent = desc;
+        if (inputEl) inputEl.value = "";
+        modal?.classList.remove("hidden");
+        inputEl?.focus();
+
+        function cleanup() {
+            modal?.classList.add("hidden");
+            btnOk?.removeEventListener("click", onOk);
+            btnCancel?.removeEventListener("click", onCancel);
+            inputEl?.removeEventListener("keydown", onKey);
+        }
+
+        function onOk() {
+            const val = inputEl ? inputEl.value.trim() : "";
+            cleanup();
+            resolve(val);
+        }
+
+        function onCancel() {
+            cleanup();
+            resolve(null);
+        }
+
+        function onKey(e) {
+            if (e.key === "Enter") onOk();
+            else if (e.key === "Escape") onCancel();
+        }
+
+        btnOk?.addEventListener("click", onOk);
+        btnCancel?.addEventListener("click", onCancel);
+        inputEl?.addEventListener("keydown", onKey);
+    });
+}
+
+function showCustomConfirm(title, message) {
+    return new Promise((resolve) => {
+        const modal = document.getElementById("customConfirmModal");
+        const titleEl = document.getElementById("customConfirmTitle");
+        const msgEl = document.getElementById("customConfirmMessage");
+        const btnOk = document.getElementById("btnCustomConfirmOk");
+        const btnCancel = document.getElementById("btnCustomConfirmCancel");
+
+        if (titleEl) titleEl.textContent = title;
+        if (msgEl) msgEl.textContent = message;
+        modal?.classList.remove("hidden");
+
+        function cleanup() {
+            modal?.classList.add("hidden");
+            btnOk?.removeEventListener("click", onOk);
+            btnCancel?.removeEventListener("click", onCancel);
+        }
+
+        function onOk() {
+            cleanup();
+            resolve(true);
+        }
+
+        function onCancel() {
+            cleanup();
+            resolve(false);
+        }
+
+        btnOk?.addEventListener("click", onOk);
+        btnCancel?.addEventListener("click", onCancel);
+    });
+}
+
+// --- 紙吹雪エフェクト ---
+function triggerConfetti() {
+    if (typeof confetti === "function") {
+        confetti({
+            particleCount: 40,
+            spread: 50,
+            origin: { y: 0.8 },
+            colors: ['#6366f1', '#a855f7', '#ec4899', '#10b981']
+        });
+    }
+    const cheers = ["🎉 ナイス完了！", "✨ さすが！", "⚡ タイパ最高！", "💪 順調です！"];
+    const randomCheer = cheers[Math.floor(Math.random() * cheers.length)];
+    showToast(randomCheer, "success");
+}
+
+function generateId() {
+    return Math.random().toString(36).substr(2, 9);
+}
+
+function focusTaskInput(taskId) {
+    setTimeout(() => {
+        const wrapper = document.querySelector(`[data-id="${taskId}"]`);
+        if (wrapper) {
+            const input = wrapper.querySelector(".task-input");
+            if (input) {
+                input.focus();
+                const val = input.value;
+                input.value = '';
+                input.value = val;
+            }
+        }
+    }, 30);
+}
+
+function collectTreeData() {
+    document.querySelectorAll("#treeContainer > div").forEach(wrapper => {
+        syncDomToTask(wrapper);
+    });
+}
+
+function syncDomToTask(wrapper) {
+    const id = wrapper.dataset.id;
+    if (!id) return;
+    const task = findTaskById(id);
+    if (!task) return;
+    
+    const input = wrapper.querySelector(".task-input");
+    if (input) task.text = input.value;
+    
+    const checkbox = wrapper.querySelector("input[type='checkbox']");
+    if (checkbox) task.completed = checkbox.checked;
+    
+    const childrenContainer = wrapper.querySelector(".children-container");
+    if (childrenContainer) {
+        childrenContainer.childNodes.forEach(childWrapper => {
+            if (childWrapper.dataset && childWrapper.dataset.id) {
+                syncDomToTask(childWrapper);
+            }
+        });
+    }
+}
+
+function findTaskById(id, items = taskTree) {
+    for (let item of items) {
+        if (item.id === id) return item;
+        if (item.children) {
+            const found = findTaskById(id, item.children);
+            if (found) return found;
+        }
+    }
+    return null;
+}
+
+function showToast(msg, type = "info") {
+    const toast = document.getElementById("toast");
+    const toastMsg = document.getElementById("toastMsg");
+    const toastIcon = document.getElementById("toastIcon");
+
+    if (!toast || !toastMsg) return;
+    toastMsg.textContent = msg;
+    if (type === "success") {
+        if (toastIcon) toastIcon.className = "fa-solid fa-circle-check text-emerald-400";
+    } else if (type === "error") {
+        if (toastIcon) toastIcon.className = "fa-solid fa-circle-exclamation text-rose-400";
+    } else {
+        if (toastIcon) toastIcon.className = "fa-solid fa-circle-info text-indigo-400";
+    }
+
+    toast.classList.remove("translate-y-12", "opacity-0");
+    setTimeout(() => {
+        toast.classList.add("translate-y-12", "opacity-0");
+    }, 2500);
+}
+
+// --- 矩形選択（ドラッグでの範囲選択） ---
+let selectionBoxEl = null;
+let selStartX = 0, selStartY = 0;
+let isBoxSelecting = false;
+
+function setupBoxSelection() {
+    document.addEventListener("mousedown", (e) => {
+        const workspace = document.getElementById("workspacePane");
+        if (!workspace) return;
+        
+        // 空白エリアをクリックした場合のみ矩形選択を開始
+        if (e.target !== workspace && e.target.id !== "treeContainer" && !e.target.classList.contains("children-container")) return;
+        
+        isBoxSelecting = true;
+        selStartX = e.pageX;
+        selStartY = e.pageY;
+        
+        if (!e.ctrlKey && !e.metaKey && !e.shiftKey) {
+            clearRowSelection();
+        }
+        
+        selectionBoxEl = document.createElement("div");
+        selectionBoxEl.style.position = "absolute";
+        selectionBoxEl.style.border = "1px solid rgba(79, 70, 229, 0.6)";
+        selectionBoxEl.style.backgroundColor = "rgba(99, 102, 241, 0.15)";
+        selectionBoxEl.style.zIndex = "9999";
+        selectionBoxEl.style.left = selStartX + "px";
+        selectionBoxEl.style.top = selStartY + "px";
+        selectionBoxEl.style.width = "0px";
+        selectionBoxEl.style.height = "0px";
+        selectionBoxEl.style.pointerEvents = "none";
+        document.body.appendChild(selectionBoxEl);
+    });
+
+    document.addEventListener("mousemove", (e) => {
+        if (!isBoxSelecting || !selectionBoxEl) return;
+        
+        const curX = e.pageX;
+        const curY = e.pageY;
+        
+        const left = Math.min(selStartX, curX);
+        const top = Math.min(selStartY, curY);
+        const width = Math.abs(curX - selStartX);
+        const height = Math.abs(curY - selStartY);
+        
+        selectionBoxEl.style.left = left + "px";
+        selectionBoxEl.style.top = top + "px";
+        selectionBoxEl.style.width = width + "px";
+        selectionBoxEl.style.height = height + "px";
+        
+        const boxRect = selectionBoxEl.getBoundingClientRect();
+        const rows = document.querySelectorAll(".task-item");
+        rows.forEach(row => {
+            const rowRect = row.getBoundingClientRect();
+            const overlap = !(
+                boxRect.right < rowRect.left || 
+                boxRect.left > rowRect.right || 
+                boxRect.bottom < rowRect.top || 
+                boxRect.top > rowRect.bottom
+            );
+            const taskId = row.dataset.id;
+            if (overlap) {
+                selectedTaskIds.add(taskId);
+                row.classList.add("selected-row");
+                selectedTaskId = taskId;
+            }
+        });
+    });
+
+    document.addEventListener("mouseup", () => {
+        if (isBoxSelecting) {
+            isBoxSelecting = false;
+            if (selectionBoxEl) {
+                selectionBoxEl.remove();
+                selectionBoxEl = null;
+            }
+        }
+    });
+}
