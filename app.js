@@ -1736,16 +1736,6 @@ function createTaskElement(task, parent, index) {
     }
     wrapper.dataset.id = task.id;
 
-    // Swipe backgrounds for mobile
-    const compBg = document.createElement("div");
-    compBg.className = "swipe-bg-complete";
-    compBg.innerHTML = '<i class="fa-solid fa-check mr-2"></i><span>完了</span>';
-    const delBg = document.createElement("div");
-    delBg.className = "swipe-bg-delete";
-    delBg.innerHTML = '<span>削除</span><i class="fa-solid fa-trash-can ml-2"></i>';
-    wrapper.appendChild(compBg);
-    wrapper.appendChild(delBg);
-
     const row = document.createElement("div");
     row.className = `task-item flex items-center space-x-1.5 py-0.5 px-1.5 rounded hover:bg-slate-100/90 group relative cursor-grab active:cursor-grabbing ${selectedTaskIds.has(task.id) ? 'selected-row' : ''} ${isSelfMatch && currentSearchQuery ? 'bg-amber-50/80 ring-1 ring-amber-300' : ''}`;
     row.dataset.id = task.id;
@@ -1762,7 +1752,6 @@ function createTaskElement(task, parent, index) {
     handle.innerHTML = '<i class="fa-solid fa-grip-vertical text-[10px]"></i>';
     setupDragEvents(handle, row, task.id);
     setupTouchDrag(handle, row, task.id);
-    setupSwipeActions(row, wrapper, task.id);
 
     // 📂 折りたたみ・展開トグルボタン (▼ / ▶)
     const toggleBtn = document.createElement("button");
