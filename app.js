@@ -133,6 +133,87 @@ function redo() {
 
 // --- イベント設定 ---
 function setupEventListeners() {
+    document.getElementById("btnCloseSettingsModal")?.addEventListener("click", closeSettingsModal);
+    document.getElementById("btnSettings")?.addEventListener("click", openSettingsModal);
+
+
+    // 📱 モバイルアクションシート (︙ メニュー)
+    const sheetModal = document.getElementById("mobileActionSheetModal");
+    const openSheet = () => sheetModal?.classList.remove("hidden");
+    const closeSheet = () => sheetModal?.classList.add("hidden");
+
+    document.getElementById("btnMobileMenuOpen")?.addEventListener("click", openSheet);
+    document.getElementById("btnMobileActionSheetBackdrop")?.addEventListener("click", closeSheet);
+    document.getElementById("btnSheetClose")?.addEventListener("click", closeSheet);
+
+    document.getElementById("btnSheetAi")?.addEventListener("click", () => { closeSheet(); openCommandPalette(); });
+    document.getElementById("btnSheetMarkdown")?.addEventListener("click", () => { closeSheet(); openMarkdownEditorModal(); });
+    document.getElementById("btnSheetArchive")?.addEventListener("click", () => { closeSheet(); openArchiveModal(); });
+    document.getElementById("btnSheetPomodoro")?.addEventListener("click", () => { closeSheet(); document.getElementById("pomodoroModal")?.classList.remove("hidden"); });
+    document.getElementById("btnSheetExportJson")?.addEventListener("click", () => { closeSheet(); exportJsonFile(); });
+    document.getElementById("btnSheetImportJson")?.addEventListener("click", () => { closeSheet(); document.getElementById("jsonFileInput")?.click(); });
+    document.getElementById("btnSheetExportOpml")?.addEventListener("click", () => { closeSheet(); exportOpmlFile(); });
+    document.getElementById("btnSheetExportHtml")?.addEventListener("click", () => { closeSheet(); exportStandaloneHtmlFile(); });
+    document.getElementById("btnSheetSettings")?.addEventListener("click", () => { closeSheet(); openSettingsModal(); });
+
+    // 🔍 モバイル検索トグル
+    document.getElementById("btnMobileSearchToggle")?.addEventListener("click", () => {
+        const wrap = document.getElementById("searchBarWrapper");
+        const input = document.getElementById("taskSearchInput");
+        if (wrap) {
+            wrap.classList.toggle("hidden");
+            if (!wrap.classList.contains("hidden")) input?.focus();
+        }
+    });
+
+    // 🗺️ ビュー切り替えボタン
+    document.getElementById("btnToggleList")?.addEventListener("click", () => switchView("list"));
+    document.getElementById("btnToggleMindmap")?.addEventListener("click", () => switchView("mindmap"));
+    document.getElementById("btnReturnToList")?.addEventListener("click", () => switchView("list"));
+    document.getElementById("btnFitMindmap")?.addEventListener("click", () => {
+        renderActiveMindmap();
+    });
+    document.getElementById("btnMindmapAddRoot")?.addEventListener("click", () => {
+        pushHistory();
+        const newTask = { id: generateId(), text: "新規タスク", completed: false, children: [] };
+        taskTree.push(newTask);
+        renderActiveMindmap();
+        saveFileData();
+    });
+
+    // 🎯 ポモドーロ
+    document.getElementById("btnFocusMode")?.addEventListener("click", () => {
+        document.getElementById("pomodoroModal")?.classList.remove("hidden");
+    });
+    document.getElementById("btnClosePomodoro")?.addEventListener("click", () => {
+        document.getElementById("pomodoroModal")?.classList.add("hidden");
+    });
+
+    // 🤖 AIツール ドロップダウン (Desktop)
+    const aiBtn = document.getElementById("btnAiTools");
+    const aiDrop = document.getElementById("aiDropdown");
+    aiBtn?.addEventListener("click", (e) => {
+        e.stopPropagation();
+        aiDrop?.classList.toggle("hidden");
+    });
+    document.addEventListener("click", () => aiDrop?.classList.add("hidden"));
+
+    // 📱 キーボード連動スマートツールバー
+    document.addEventListener("focusin", (e) => {
+        if (e.target.classList && e.target.classList.contains("task-input")) {
+            document.getElementById("mobileActionBar")?.classList.add("active");
+            document.getElementById("btnMobileFab")?.classList.add("opacity-0", "pointer-events-none");
+        }
+    });
+    document.addEventListener("focusout", (e) => {
+        setTimeout(() => {
+            if (!document.activeElement || !document.activeElement.classList.contains("task-input")) {
+                document.getElementById("mobileActionBar")?.classList.remove("active");
+                document.getElementById("btnMobileFab")?.classList.remove("opacity-0", "pointer-events-none");
+            }
+        }, 150);
+    });
+
 
     // 📝 Markdown モーダル
     document.getElementById("btnOpenMarkdownModal")?.addEventListener("click", openMarkdownEditorModal);
@@ -526,9 +607,56 @@ function setViewMode(mode) {
     }
 }
 
-function renderActiveMindmap(focusTaskId = null) {
-    if (currentViewMode === "mindmap") {
-        renderFullMindmap(focusTaskId);
+function renderActiveMindmap(highlightTaskId = null) {
+    if (currentViewMode !== "mindmap") return;
+    const svg = document.getElementById("markmapSvg");
+    if (!svg || !window.markmap) return;
+    
+    collectTreeData();
+    let md = `# ${currentFileName || "タスク一覧"}\n`;
+    
+    function buildMd(tasks) {
+        let res = "";
+        tasks.forEach(t => {
+            if (t.text && t.text.trim()) {
+                const chk = t.completed ? "[x] " : "";
+                res += `- ${chk}${t.text}\n`;
+                if (t.children && t.children.length > 0) {
+                    const childMd = buildMd(t.children);
+                    res += childMd.split("\n").map(l => l ? "  " + l : "").join("\n") + "\n";
+                }
+            }
+        });
+        return res;
+    }
+    
+    const treeMd = buildMd(taskTree);
+    if (!treeMd.trim()) {
+        md += "- タスクがありません\n";
+    } else {
+        md += treeMd;
+    }
+
+    try {
+        const { Transformer, Markmap } = window.markmap;
+        const transformer = new Transformer();
+        const { root } = transformer.transform(md);
+        
+        svg.innerHTML = "";
+        const isMobile = window.innerWidth < 768;
+        const mm = Markmap.create(svg, { 
+            duration: 200, 
+            autoFit: true,
+            spacingHorizontal: isMobile ? 60 : 80,
+            spacingVertical: isMobile ? 8 : 12,
+            paddingX: isMobile ? 40 : 60
+        }, root);
+        
+        setTimeout(() => {
+            try { mm.fit(); } catch(e) {}
+        }, 150);
+    } catch(e) {
+        console.error("Markmap render error:", e);
     }
 }
 
@@ -3421,4 +3549,32 @@ function startSnoozeAutoWakeWatcher() {
             showToast(`⏰ 保留から ${wokenCount} 件のタスクが復帰しました！`, "info");
         }
     }, 30000); // Check every 30 seconds
+}
+
+function switchView(mode) {
+    currentViewMode = mode;
+    const listBtn = document.getElementById("btnToggleList");
+    const mindmapBtn = document.getElementById("btnToggleMindmap");
+    const listCont = document.getElementById("listViewContainer");
+    const mmCont = document.getElementById("mindmapContainer");
+
+    if (mode === "mindmap") {
+        document.body.classList.add("mindmap-fullscreen");
+        listCont?.classList.add("hidden");
+        mmCont?.classList.remove("hidden");
+        listBtn?.classList.remove("bg-white", "text-indigo-600", "shadow-2xs");
+        listBtn?.classList.add("text-slate-500");
+        mindmapBtn?.classList.add("bg-white", "text-indigo-600", "shadow-2xs");
+        mindmapBtn?.classList.remove("text-slate-500");
+        renderActiveMindmap();
+    } else {
+        document.body.classList.remove("mindmap-fullscreen");
+        listCont?.classList.remove("hidden");
+        mmCont?.classList.add("hidden");
+        mindmapBtn?.classList.remove("bg-white", "text-indigo-600", "shadow-2xs");
+        mindmapBtn?.classList.add("text-slate-500");
+        listBtn?.classList.add("bg-white", "text-indigo-600", "shadow-2xs");
+        listBtn?.classList.remove("text-slate-500");
+        renderTree();
+    }
 }
