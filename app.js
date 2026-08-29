@@ -133,6 +133,9 @@ function redo() {
 
 // --- イベント設定 ---
 function setupEventListeners() {
+    setupLongPressListeners();
+    bindMindmapToolbarEvents();
+
 
     document.getElementById("btnMobileMoveUp")?.addEventListener("click", () => {
         if (selectedTaskId) moveTaskUp(selectedTaskId);
@@ -655,6 +658,7 @@ function renderActiveMindmap(highlightTaskId = null) {
         
         svg.innerHTML = "";
         const isMobile = window.innerWidth < 768;
+        setupMindmapDirectTouchToolbar(svg);
         const mm = Markmap.create(svg, { 
             duration: 200, 
             autoFit: true,
@@ -1791,6 +1795,17 @@ function createTaskElement(task, parent, index) {
     updateTaskInputStyles(input, task);
     input.addEventListener("paste", (e) => handleSmartPaste(e, task.id));
     setupInputEvents(input, task, parent, index);
+
+    // 👆 500ms 長押しでクイックメニュー表示
+    let lpTimer = null;
+    row.addEventListener("touchstart", (e) => {
+        if (e.target.closest(".drag-handle")) return;
+        lpTimer = setTimeout(() => {
+            openLongPressMenu(task);
+        }, 550);
+    }, { passive: true });
+    row.addEventListener("touchmove", () => { if (lpTimer) clearTimeout(lpTimer); }, { passive: true });
+    row.addEventListener("touchend", () => { if (lpTimer) clearTimeout(lpTimer); }, { passive: true });
 
     // バッジコンテナ (URLバッジ + 折りたたみ件数バッジ)
     const badgesContainer = document.createElement("div");
@@ -3890,5 +3905,162 @@ function setupSwipeActions(row, wrapper, taskId) {
             if (deleteBg) deleteBg.style.opacity = 0;
         }
         isHorizontalSwipe = false;
+    });
+}
+
+
+// --- 📱 Visual Viewport キーボード被り自動スクロール ---
+if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', () => {
+        if (document.activeElement && document.activeElement.classList.contains('task-input')) {
+            setTimeout(() => {
+                document.activeElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }, 80);
+        }
+    });
+}
+
+// --- 👆 長押し (Long Press) クイックメニュー ---
+let currentLongPressTaskId = null;
+
+function openLongPressMenu(task) {
+    currentLongPressTaskId = task.id;
+    const modal = document.getElementById("longPressMenuModal");
+    const preview = document.getElementById("longPressTaskPreview");
+    if (!modal || !preview) return;
+
+    preview.textContent = task.text || "（無題タスク）";
+    modal.classList.remove("hidden");
+    try { navigator.vibrate?.(40); } catch(e) {}
+}
+
+function closeLongPressMenu() {
+    const modal = document.getElementById("longPressMenuModal");
+    modal?.classList.add("hidden");
+    currentLongPressTaskId = null;
+}
+
+function setupLongPressListeners() {
+    document.getElementById("longPressMenuBackdrop")?.addEventListener("click", closeLongPressMenu);
+
+    document.getElementById("lpBtnAi")?.addEventListener("click", () => {
+        if (currentLongPressTaskId) {
+            const task = findTaskById(currentLongPressTaskId);
+            closeLongPressMenu();
+            if (task) decomposeTaskWithAi(task);
+        }
+    });
+
+    document.getElementById("lpBtnBold")?.addEventListener("click", () => {
+        if (currentLongPressTaskId) {
+            toggleTaskFormat(currentLongPressTaskId, 'isBold');
+            closeLongPressMenu();
+        }
+    });
+
+    document.getElementById("lpBtnRed")?.addEventListener("click", () => {
+        if (currentLongPressTaskId) {
+            toggleTaskFormat(currentLongPressTaskId, 'isRed');
+            closeLongPressMenu();
+        }
+    });
+
+    document.getElementById("lpBtnDelete")?.addEventListener("click", () => {
+        if (currentLongPressTaskId) {
+            pushHistory();
+            deleteTask(currentLongPressTaskId);
+            closeLongPressMenu();
+            renderTree();
+            renderActiveMindmap();
+            saveFileData();
+            showUndoToast("タスクを削除しました");
+        }
+    });
+}
+
+// --- 🗺️ マインドマップ直接タッチ編集フローティングツールバー ---
+let currentMmTargetTaskId = null;
+
+function setupMindmapDirectTouchToolbar(svg) {
+    const toolbar = document.getElementById("mmQuickToolbar");
+    if (!toolbar || !svg) return;
+
+    svg.addEventListener("click", (e) => {
+        const textEl = e.target.closest("text") || e.target.closest(".mm-node-box");
+        if (!textEl) {
+            toolbar.classList.add("hidden");
+            currentMmTargetTaskId = null;
+            return;
+        }
+
+        const nodeText = textEl.textContent.trim();
+        // Find task by text
+        function findByTxt(tasks) {
+            for (const t of tasks) {
+                if (t.text && nodeText.includes(t.text.trim())) return t;
+                if (t.children) {
+                    const found = findByTxt(t.children);
+                    if (found) return found;
+                }
+            }
+            return null;
+        }
+
+        const targetTask = findByTxt(taskTree);
+        if (!targetTask) return;
+
+        currentMmTargetTaskId = targetTask.id;
+        const rect = textEl.getBoundingClientRect();
+        const containerRect = svg.parentElement.getBoundingClientRect();
+
+        toolbar.style.left = `${Math.max(10, rect.left - containerRect.left + rect.width / 2 - 80)}px`;
+        toolbar.style.top = `${Math.max(10, rect.top - containerRect.top - 42)}px`;
+        toolbar.classList.remove("hidden");
+    });
+}
+
+function bindMindmapToolbarEvents() {
+    const toolbar = document.getElementById("mmQuickToolbar");
+
+    document.getElementById("btnMmEditNode")?.addEventListener("click", () => {
+        if (!currentMmTargetTaskId) return;
+        const task = findTaskById(currentMmTargetTaskId);
+        if (!task) return;
+        const newTxt = prompt("タスク名を編集:", task.text);
+        if (newTxt !== null && newTxt.trim() !== "") {
+            pushHistory();
+            task.text = newTxt.trim();
+            renderActiveMindmap(task.id);
+            saveFileData();
+            showToast("タスク名を更新しました", "success");
+        }
+        toolbar?.classList.add("hidden");
+    });
+
+    document.getElementById("btnMmAddChildNode")?.addEventListener("click", () => {
+        if (!currentMmTargetTaskId) return;
+        const task = findTaskById(currentMmTargetTaskId);
+        if (!task) return;
+        const childTxt = prompt("追加する子タスク名:");
+        if (childTxt && childTxt.trim()) {
+            pushHistory();
+            if (!task.children) task.children = [];
+            const newChild = { id: generateId(), text: childTxt.trim(), completed: false, children: [] };
+            task.children.push(newChild);
+            renderActiveMindmap(newChild.id);
+            saveFileData();
+            showToast("子タスクを追加しました", "success");
+        }
+        toolbar?.classList.add("hidden");
+    });
+
+    document.getElementById("btnMmDeleteNode")?.addEventListener("click", () => {
+        if (!currentMmTargetTaskId) return;
+        pushHistory();
+        removeTaskById(currentMmTargetTaskId);
+        renderActiveMindmap();
+        saveFileData();
+        showToast("ノードを削除しました", "info");
+        toolbar?.classList.add("hidden");
     });
 }
