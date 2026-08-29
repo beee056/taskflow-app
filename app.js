@@ -1786,7 +1786,7 @@ function setupInputEvents(input, badgesContainer, task, parent, index) {
 
 // --- ドラッグ＆ドロップ ---
 function setupDragEvents(handle, row, taskId) {
-    setupTouchDrag(handle, task, wrapper);
+    setupTouchDrag(handle, row, taskId);
     handle.addEventListener("dragstart", (e) => {
         draggedTaskId = taskId;
         row.classList.add("dragging");
@@ -2532,5 +2532,165 @@ function setupBoxSelection() {
                 selectionBoxEl = null;
             }
         }
+    });
+}
+
+
+// --- 📱 モバイル＆フォーカス補助 ---
+let lastFocusedTaskId = null;
+
+function getActiveOrSelectedTaskId() {
+    if (selectedTaskId) return selectedTaskId;
+    if (document.activeElement && document.activeElement.classList.contains("task-input")) {
+        const item = document.activeElement.closest(".task-item");
+        if (item) return item.dataset.id;
+    }
+    if (lastFocusedTaskId && findTaskById(lastFocusedTaskId)) return lastFocusedTaskId;
+    return taskTree.length > 0 ? taskTree[0].id : null;
+}
+
+function toggleTaskFormat(taskId, propertyName) {
+    const task = findTaskById(taskId);
+    if (!task) return;
+    pushHistory();
+    task[propertyName] = !task[propertyName];
+    renderTree();
+    saveFileData();
+    renderActiveMindmap(taskId);
+    focusTaskInput(taskId);
+    showToast(task[propertyName] ? "書式を適用しました" : "書式を解除しました", "info");
+}
+
+// --- 📤 JSON エクスポート & 📥 インポート ---
+async function exportJsonFile() {
+    collectTreeData();
+    try {
+        const fileData = await TaskStorage.getFile(currentFileName);
+        const jsonStr = JSON.stringify(fileData.data, null, 2);
+        const blob = new Blob([jsonStr], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `${currentFileName}_backup.json`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        showToast(`📤 「${currentFileName}」をJSONダウンロードしました！`, "success");
+    } catch (e) {
+        showToast("エクスポートに失敗しました", "error");
+    }
+}
+
+async function handleJsonImport(event) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    try {
+        const text = await file.text();
+        const parsed = JSON.parse(text);
+        let importedTasks = [];
+        let importedSnoozed = [];
+
+        if (Array.isArray(parsed)) {
+            importedTasks = parsed;
+        } else if (parsed && typeof parsed === "object") {
+            importedTasks = parsed.tasks || [];
+            importedSnoozed = parsed.snoozed || [];
+        }
+
+        if (importedTasks.length === 0) {
+            showToast("有効なタスクデータが見つかりませんでした", "error");
+            return;
+        }
+
+        const baseName = file.name.replace(/\.json$/i, "").replace(/_backup$/i, "");
+        const newName = await showCustomPrompt("インポートするリスト名", "新しいリスト名を入力してください", baseName);
+        if (!newName || !newName.trim()) return;
+
+        await TaskStorage.createFile(newName.trim());
+        await TaskStorage.saveFile(newName.trim(), { tasks: importedTasks, snoozed: importedSnoozed });
+        await loadFilesList();
+        const selector = document.getElementById("fileSelector");
+        if (selector) selector.value = newName.trim();
+        loadFileData(newName.trim());
+
+        showToast(`📥 「${newName.trim()}」として復元しました！`, "success");
+        triggerConfetti();
+    } catch (err) {
+        showToast("JSONファイルの読み込みに失敗しました", "error");
+    } finally {
+        event.target.value = "";
+    }
+}
+
+// --- 👆 スマホ タッチ操作によるドラッグ＆ドロップ ---
+let touchDragElement = null;
+let touchDragTaskId = null;
+
+function setupTouchDrag(handle, row, taskId) {
+    handle.addEventListener("touchstart", (e) => {
+        if (e.touches.length !== 1) return;
+        touchDragTaskId = taskId;
+        touchDragElement = row;
+        row.classList.add("touch-dragging");
+    }, { passive: true });
+
+    handle.addEventListener("touchmove", (e) => {
+        if (!touchDragTaskId) return;
+        const touch = e.touches[0];
+        const targetEl = document.elementFromPoint(touch.clientX, touch.clientY);
+        const targetRow = targetEl?.closest(".task-item");
+        
+        document.querySelectorAll(".task-item").forEach(r => r.classList.remove("drag-over-top", "drag-over-bottom", "drag-over-child"));
+
+        if (targetRow && targetRow.dataset.id !== touchDragTaskId) {
+            const rect = targetRow.getBoundingClientRect();
+            const relY = (touch.clientY - rect.top) / rect.height;
+            if (relY < 0.25) {
+                targetRow.classList.add("drag-over-top");
+            } else if (relY > 0.75) {
+                targetRow.classList.add("drag-over-bottom");
+            } else {
+                targetRow.classList.add("drag-over-child");
+            }
+        }
+    }, { passive: true });
+
+    handle.addEventListener("touchend", (e) => {
+        if (!touchDragTaskId) return;
+        const touch = e.changedTouches[0];
+        const targetEl = document.elementFromPoint(touch.clientX, touch.clientY);
+        const targetRow = targetEl?.closest(".task-item");
+
+        if (targetRow && targetRow.dataset.id !== touchDragTaskId) {
+            const targetId = targetRow.dataset.id;
+            const rect = targetRow.getBoundingClientRect();
+            const relY = (touch.clientY - rect.top) / rect.height;
+            const dropPosition = relY < 0.25 ? "above" : relY > 0.75 ? "below" : "child";
+
+            pushHistory();
+            const movedTask = removeTaskById(touchDragTaskId);
+            if (movedTask) {
+                if (dropPosition === "child") {
+                    const targetTask = findTaskById(targetId);
+                    if (targetTask) {
+                        if (!targetTask.children) targetTask.children = [];
+                        targetTask.children.push(movedTask);
+                    }
+                } else if (dropPosition === "above") {
+                    insertTaskRelative(movedTask, targetId, "above");
+                } else {
+                    insertTaskRelative(movedTask, targetId, "below");
+                }
+                renderTree();
+                renderActiveMindmap(movedTask.id);
+                saveFileData();
+                showToast("タスクを移動しました", "info");
+            }
+        }
+
+        document.querySelectorAll(".task-item").forEach(r => r.classList.remove("drag-over-top", "drag-over-bottom", "drag-over-child", "touch-dragging"));
+        touchDragTaskId = null;
+        touchDragElement = null;
     });
 }
