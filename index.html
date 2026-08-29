@@ -3,6 +3,29 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+    <meta http-equiv="Pragma" content="no-cache">
+    <meta http-equiv="Expires" content="0">
+    <script>
+        // 🧹 古いService Workerの即時完全駆除とキャッシュ全消去
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.getRegistrations().then(function(registrations) {
+                var hadSw = registrations.length > 0;
+                for (var i = 0; i < registrations.length; i++) {
+                    registrations[i].unregister();
+                }
+                if ('caches' in window) {
+                    caches.keys().then(function(keys) {
+                        for (var k = 0; k < keys.length; k++) caches.delete(keys[k]);
+                    });
+                }
+                if (hadSw && !sessionStorage.getItem('sw_purged_v3')) {
+                    sessionStorage.setItem('sw_purged_v3', 'true');
+                    window.location.reload(true);
+                }
+            }).catch(function(){});
+        }
+    </script>
     <title>TaskFlow - 思考と実行をつなぐタスク管理</title>
     <meta name="description" content="思考の発散からタスクの完遂まで、一切の摩擦なく脳を拡張する個人コックピット。マインドマップとToDoリストが完全リアルタイム同期。">
     
@@ -27,7 +50,7 @@
     <!-- CSS & Libraries -->
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="style.css?v=20260830_final_v3">
     <script src="https://cdn.jsdelivr.net/npm/dexie@4/dist/dexie.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
     <script src="https://cdn.jsdelivr.net/npm/markmap-view@0.17"></script>
@@ -430,29 +453,11 @@
     </div>
 
     <!-- Scripts -->
-    <script src="storage.js"></script>
-    <script src="ai-client.js"></script>
-    <script src="ogp-client.js"></script>
-    <script src="gdrive-sync.js"></script>
-    <script src="app.js"></script>
-            <!-- 🧹 Service Worker 完全解除 ＆ キャッシュ強制クリア -->
-    <script>
-        try {
-            if ('serviceWorker' in navigator) {
-                navigator.serviceWorker.getRegistrations().then(function(registrations) {
-                    for (var i = 0; i < registrations.length; i++) {
-                        registrations[i].unregister();
-                    }
-                }).catch(function(){});
-            }
-            if ('caches' in window) {
-                caches.keys().then(function(keys) {
-                    for (var i = 0; i < keys.length; i++) {
-                        caches.delete(keys[i]);
-                    }
-                }).catch(function(){});
-            }
-        } catch(e) {}
-    </script>
+    <script src="storage.js?v=20260830_final_v3"></script>
+    <script src="ai-client.js?v=20260830_final_v3"></script>
+    <script src="ogp-client.js?v=20260830_final_v3"></script>
+    <script src="gdrive-sync.js?v=20260830_final_v3"></script>
+    <script src="app.js?v=20260830_final_v3"></script>
+            
 </body>
 </html>
