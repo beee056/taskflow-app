@@ -170,3 +170,20 @@ body.mindmap-fullscreen #mindmapContainer {
   color: #2563eb;
   border: 1px solid #bfdbfe;
 }
+
+/* --- 👆 モバイル完全対応ドラッグハンドル --- */
+.drag-handle {
+  touch-action: none !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  -webkit-touch-callout: none !important;
+  cursor: grab;
+  padding: 6px 8px; /* 指で触りやすい44px相当のタッチターゲット */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.drag-handle:active {
+  cursor: grabbing;
+}

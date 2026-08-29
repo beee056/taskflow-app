@@ -2988,16 +2988,32 @@ let touchDragElement = null;
 let touchDragTaskId = null;
 
 function setupTouchDrag(handle, row, taskId) {
+    let autoScrollInterval = null;
+
     handle.addEventListener("touchstart", (e) => {
         if (e.touches.length !== 1) return;
+        e.preventDefault(); // 画面スクロールを完全に防止
         touchDragTaskId = taskId;
         touchDragElement = row;
         row.classList.add("touch-dragging");
-    }, { passive: true });
+        try { navigator.vibrate?.(15); } catch(err) {}
+    }, { passive: false });
 
     handle.addEventListener("touchmove", (e) => {
         if (!touchDragTaskId) return;
+        e.preventDefault(); // 画面スクロールを100%遮断
+        
         const touch = e.touches[0];
+        const clientY = touch.clientY;
+        const windowHeight = window.innerHeight;
+
+        // 自動エッジスクロール (画面上端/下端に近づいたら自動スクロール)
+        if (clientY < 80) {
+            window.scrollBy({ top: -10, behavior: 'auto' });
+        } else if (clientY > windowHeight - 80) {
+            window.scrollBy({ top: 10, behavior: 'auto' });
+        }
+
         const targetEl = document.elementFromPoint(touch.clientX, touch.clientY);
         const targetRow = targetEl?.closest(".task-item");
         
@@ -3014,7 +3030,7 @@ function setupTouchDrag(handle, row, taskId) {
                 targetRow.classList.add("drag-over-child");
             }
         }
-    }, { passive: true });
+    }, { passive: false });
 
     handle.addEventListener("touchend", (e) => {
         if (!touchDragTaskId) return;
@@ -3043,9 +3059,9 @@ function setupTouchDrag(handle, row, taskId) {
                     insertTaskRelative(movedTask, targetId, "below");
                 }
                 renderTree();
-                renderActiveMindmap(movedTask.id);
                 saveFileData();
-                showToast("タスクを移動しました", "info");
+                try { navigator.vibrate?.(25); } catch(err) {}
+                showToast("タスクを並べ替えました", "info");
             }
         }
 
