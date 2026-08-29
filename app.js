@@ -139,11 +139,57 @@ function setupEventListeners() {
     document.getElementById("btnNewFile")?.addEventListener("click", createNewFile);
     document.getElementById("btnDeleteCompleted")?.addEventListener("click", deleteCompletedTasks);
     document.getElementById("btnClearAll")?.addEventListener("click", clearAllTasks);
+    document.getElementById("btnExportJson")?.addEventListener("click", exportJsonFile);
+    document.getElementById("btnImportJson")?.addEventListener("click", () => {
+        document.getElementById("jsonFileInput")?.click();
+    });
+    document.getElementById("jsonFileInput")?.addEventListener("change", handleJsonImport);
     document.getElementById("btnSave")?.addEventListener("click", () => saveFileData(true));
     document.getElementById("btnShareLink")?.addEventListener("click", copyShareLink);
     document.getElementById("btnOpenFolder")?.addEventListener("click", openStorageFolder);
 
     // 左下フローティング ＋ ボタン
+    
+    // 📱 モバイルクイック操作バーのイベント
+    document.getElementById("btnMobileIndent")?.addEventListener("click", (e) => {
+        e.preventDefault();
+        const activeId = getActiveOrSelectedTaskId();
+        if (activeId) indentTask(activeId);
+    });
+    document.getElementById("btnMobileOutdent")?.addEventListener("click", (e) => {
+        e.preventDefault();
+        const activeId = getActiveOrSelectedTaskId();
+        if (activeId) outdentTask(activeId);
+    });
+    document.getElementById("btnMobileBold")?.addEventListener("click", (e) => {
+        e.preventDefault();
+        const activeId = getActiveOrSelectedTaskId();
+        if (activeId) toggleTaskFormat(activeId, 'isBold');
+    });
+    document.getElementById("btnMobileRed")?.addEventListener("click", (e) => {
+        e.preventDefault();
+        const activeId = getActiveOrSelectedTaskId();
+        if (activeId) toggleTaskFormat(activeId, 'isRed');
+    });
+    document.getElementById("btnMobileAi")?.addEventListener("click", (e) => {
+        e.preventDefault();
+        const activeId = getActiveOrSelectedTaskId();
+        if (activeId) {
+            const task = findTaskById(activeId);
+            if (task) decomposeTaskWithAi(task);
+        }
+    });
+    document.getElementById("btnMobileDelete")?.addEventListener("click", (e) => {
+        e.preventDefault();
+        const activeId = getActiveOrSelectedTaskId();
+        if (activeId) {
+            pushHistory();
+            deleteTask(activeId);
+            renderActiveMindmap();
+            showToast("タスクを削除しました", "info");
+        }
+    });
+
     document.getElementById("btnGlobalAdd")?.addEventListener("click", () => {
         if (taskTree.length === 1 && !taskTree[0].text.trim() && (!taskTree[0].children || taskTree[0].children.length === 0)) {
             focusTaskInput(taskTree[0].id);
@@ -1620,6 +1666,7 @@ function setupInputEvents(input, badgesContainer, task, parent, index) {
         }, 80);
     });
 
+    input.addEventListener("focus", () => { lastFocusedTaskId = task.id; });
     input.addEventListener("blur", () => {
         let text = input.value.trim();
         const urlMatch = text.match(/(https?:\/\/[^\s]+)/);
@@ -1739,6 +1786,7 @@ function setupInputEvents(input, badgesContainer, task, parent, index) {
 
 // --- ドラッグ＆ドロップ ---
 function setupDragEvents(handle, row, taskId) {
+    setupTouchDrag(handle, task, wrapper);
     handle.addEventListener("dragstart", (e) => {
         draggedTaskId = taskId;
         row.classList.add("dragging");

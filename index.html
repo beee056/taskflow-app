@@ -78,6 +78,14 @@
                 <button id="btnClearAll" class="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded transition" title="全消去（真っ新にする）">
                     <i class="fa-solid fa-broom text-xs"></i>
                 </button>
+                <div class="h-3 w-[1px] bg-slate-200 mx-0.5"></div>
+                <button id="btnExportJson" class="p-1 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded transition" title="📤 バックアップ保存 (JSONダウンロード)">
+                    <i class="fa-solid fa-download text-xs"></i>
+                </button>
+                <button id="btnImportJson" class="p-1 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded transition" title="📥 バックアップ復元 (JSONファイル読込)">
+                    <i class="fa-solid fa-upload text-xs"></i>
+                </button>
+                <input type="file" id="jsonFileInput" accept=".json" class="hidden">
             </div>
         </div>
 
@@ -450,9 +458,17 @@
                     <i class="fa-brands fa-google-drive text-amber-500 text-sm"></i>
                     <label class="block text-xs font-bold text-slate-700">複数デバイス同期 (Google Drive)</label>
                 </div>
-                <p class="text-[11px] text-slate-500 mb-2 leading-relaxed">
+                <p class="text-[11px] text-slate-500 mb-1 leading-relaxed">
                     Google Driveと連携すると、PC・iPhone・iPadなど別デバイス間でも同じタスク一覧が自動同期されます。
                 </p>
+                <div class="p-2 bg-amber-50/70 border border-amber-200/80 rounded-lg text-[10px] text-amber-900 mb-2 space-y-0.5 leading-normal">
+                    <div class="font-bold flex items-center space-x-1"><span>💡 Client IDの無料作成手順（1分）</span></div>
+                    <ol class="list-decimal list-inside space-y-0.5 text-slate-700">
+                        <li><a href="https://console.cloud.google.com/apis/credentials" target="_blank" class="text-indigo-600 underline font-semibold">Google Cloud Console</a> でプロジェクトを作成</li>
+                        <li>「認証情報を作成」→「OAuth クライアント ID」→「ウェブ アプリケーション」を選択</li>
+                        <li>承認済みの JavaScript 生成元に <code>https://beee056.github.io</code> を追加して保存</li>
+                    </ol>
+                </div>
                 <input type="text" id="gdriveClientIdInput" class="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-xs font-mono focus:ring-2 focus:ring-indigo-500 focus:outline-none mb-2" placeholder="Google OAuth Client ID (任意)">
                 <div class="flex items-center justify-between">
                     <span id="gdriveAccountStatus" class="text-[11px] text-slate-500 font-medium">⚪ 未接続</span>
@@ -469,6 +485,35 @@
         </div>
     </div>
 
+    
+    <!-- 📱 スマホ用クイック操作ツールバー (タップでインデント・太字・赤文字・削除) -->
+    <div id="mobileActionBar" class="fixed bottom-0 inset-x-0 bg-white/95 backdrop-blur-md border-t border-slate-200/90 py-1.5 px-3 flex items-center justify-around z-40 md:hidden shadow-lg transition-transform duration-200">
+        <button id="btnMobileOutdent" class="flex flex-col items-center justify-center p-1.5 text-slate-600 active:text-indigo-600 active:bg-indigo-50 rounded-lg text-[10px] font-bold" title="階層上げ">
+            <i class="fa-solid fa-outdent text-sm mb-0.5"></i>
+            <span>階層上げ</span>
+        </button>
+        <button id="btnMobileIndent" class="flex flex-col items-center justify-center p-1.5 text-slate-600 active:text-indigo-600 active:bg-indigo-50 rounded-lg text-[10px] font-bold" title="子タスク化">
+            <i class="fa-solid fa-indent text-sm mb-0.5"></i>
+            <span>子タスク化</span>
+        </button>
+        <button id="btnMobileBold" class="flex flex-col items-center justify-center p-1.5 text-slate-600 active:text-indigo-600 active:bg-indigo-50 rounded-lg text-[10px] font-bold" title="太字">
+            <i class="fa-solid fa-bold text-sm mb-0.5"></i>
+            <span>太字</span>
+        </button>
+        <button id="btnMobileRed" class="flex flex-col items-center justify-center p-1.5 text-rose-600 active:bg-rose-50 rounded-lg text-[10px] font-bold" title="赤文字">
+            <i class="fa-solid fa-droplet text-sm mb-0.5"></i>
+            <span>赤文字</span>
+        </button>
+        <button id="btnMobileAi" class="flex flex-col items-center justify-center p-1.5 text-purple-600 active:bg-purple-50 rounded-lg text-[10px] font-bold" title="AI分解">
+            <i class="fa-solid fa-wand-magic-sparkles text-sm mb-0.5"></i>
+            <span>AI分解</span>
+        </button>
+        <button id="btnMobileDelete" class="flex flex-col items-center justify-center p-1.5 text-slate-400 active:text-rose-600 active:bg-rose-50 rounded-lg text-[10px] font-bold" title="削除">
+            <i class="fa-solid fa-trash-can text-sm mb-0.5"></i>
+            <span>削除</span>
+        </button>
+    </div>
+    
     <!-- Toast -->
     <div id="toast" class="fixed bottom-5 right-5 z-50 bg-slate-900 text-white px-3.5 py-2 rounded-xl shadow-lg text-xs font-medium flex items-center space-x-2 translate-y-12 opacity-0 transition-all duration-200">
         <i id="toastIcon" class="fa-solid fa-circle-check text-emerald-400"></i>

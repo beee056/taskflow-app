@@ -334,3 +334,21 @@ body {
 .markmap foreignObject {
     overflow: visible;
 }
+
+/* --- 📱 モバイル操作最適化 & iOS自動ズーム防止 --- */
+@media (max-width: 768px) {
+  .task-input {
+    font-size: 15px !important; /* iOS 自動ズーム防止 */
+  }
+}
+
+/* モバイル用クイック操作ツールバー */
+#mobileActionBar {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.touch-dragging {
+  opacity: 0.5;
+  background-color: #e0e7ff !important;
+  border-radius: 0.5rem;
+}
