@@ -293,3 +293,11 @@ body.mindmap-fullscreen #mindmapContainer {
   color: #2563eb;
   border: 1px solid #bfdbfe;
 }
+
+/* --- 📱 スマホ時のタスク行スリム化 (右側アクションボタンを非表示にし入力欄を最大化) --- */
+@media (max-width: 768px) {
+  .task-actions,
+  .task-item-actions {
+    display: none !important;
+  }
+}

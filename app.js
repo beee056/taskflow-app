@@ -3715,77 +3715,107 @@ function moveTaskDown(taskId) {
     }
 }
 
-// --- 👆 ✨ 立体フローティングD&D & スワイプアクション ---
-let floatingGhostCard = null;
+
+// --- 🧹 ゴーストカードの完全クリーンアップ ---
+function cleanupAllGhostCards() {
+    document.querySelectorAll(".floating-ghost-card").forEach(el => el.remove());
+    floatingGhostCard = null;
+    touchDragTaskId = null;
+    touchDragElement = null;
+    document.querySelectorAll(".task-item").forEach(r => {
+        r.classList.remove("drag-over-top", "drag-over-bottom", "drag-over-child", "touch-dragging");
+    });
+}
+
+// 画面全体のどこで指が離れても・キャンセルされても確実に消去
+window.addEventListener("touchend", cleanupAllGhostCards);
+window.addEventListener("touchcancel", cleanupAllGhostCards);
+window.addEventListener("blur", cleanupAllGhostCards);
 
 function setupTouchDrag(handle, row, taskId) {
+    let startX = 0;
+    let startY = 0;
+    let isDragging = false;
+
     handle.addEventListener("touchstart", (e) => {
         if (e.touches.length !== 1) return;
-        e.preventDefault();
+        startX = e.touches[0].clientX;
+        startY = e.touches[0].clientY;
+        isDragging = false;
+        cleanupAllGhostCards();
         touchDragTaskId = taskId;
         touchDragElement = row;
-        row.classList.add("touch-dragging");
-        
-        // 立体ゴーストカードの生成
-        const task = findTaskById(taskId);
-        if (task) {
-            floatingGhostCard = document.createElement("div");
-            floatingGhostCard.className = "floating-ghost-card";
-            const childCount = task.children ? task.children.length : 0;
-            const badge = childCount > 0 ? `<span class="px-1.5 py-0.5 bg-indigo-100 text-indigo-700 rounded-md text-[10px] font-bold">📁 +${childCount}件</span>` : "";
-            floatingGhostCard.innerHTML = `<i class="fa-solid fa-grip-vertical text-indigo-500"></i><span class="truncate max-w-[180px]">${encodeXml(task.text || "タスク")}</span>${badge}`;
-            document.body.appendChild(floatingGhostCard);
-            floatingGhostCard.style.left = `${e.touches[0].clientX}px`;
-            floatingGhostCard.style.top = `${e.touches[0].clientY - 20}px`;
-        }
-
-        try { navigator.vibrate?.(20); } catch(err) {}
-    }, { passive: false });
+    }, { passive: true });
 
     handle.addEventListener("touchmove", (e) => {
         if (!touchDragTaskId) return;
-        e.preventDefault();
-        
         const touch = e.touches[0];
-        const clientY = touch.clientY;
-        const windowHeight = window.innerHeight;
+        const dx = touch.clientX - startX;
+        const dy = touch.clientY - startY;
+        const dist = Math.hypot(dx, dy);
 
-        // ゴーストカード追従
-        if (floatingGhostCard) {
-            floatingGhostCard.style.left = `${touch.clientX}px`;
-            floatingGhostCard.style.top = `${touch.clientY - 20}px`;
+        // 8px以上動いた時だけドラッグと判定
+        if (!isDragging && dist > 8) {
+            isDragging = true;
+            row.classList.add("touch-dragging");
+            
+            // ゴーストカード生成
+            const task = findTaskById(taskId);
+            if (task) {
+                cleanupAllGhostCards();
+                touchDragTaskId = taskId;
+                touchDragElement = row;
+                row.classList.add("touch-dragging");
+
+                floatingGhostCard = document.createElement("div");
+                floatingGhostCard.className = "floating-ghost-card";
+                const childCount = task.children ? task.children.length : 0;
+                const badge = childCount > 0 ? `<span class="px-1.5 py-0.5 bg-indigo-100 text-indigo-700 rounded-md text-[10px] font-bold">📁 +${childCount}件</span>` : "";
+                floatingGhostCard.innerHTML = `<i class="fa-solid fa-grip-vertical text-indigo-500"></i><span class="truncate max-w-[180px]">${encodeXml(task.text || "タスク")}</span>${badge}`;
+                document.body.appendChild(floatingGhostCard);
+            }
+            try { navigator.vibrate?.(20); } catch(err) {}
         }
 
-        // 自動エッジスクロール
-        if (clientY < 80) {
-            window.scrollBy({ top: -12, behavior: 'auto' });
-        } else if (clientY > windowHeight - 80) {
-            window.scrollBy({ top: 12, behavior: 'auto' });
-        }
+        if (isDragging) {
+            e.preventDefault();
+            const clientY = touch.clientY;
+            const windowHeight = window.innerHeight;
 
-        const targetEl = document.elementFromPoint(touch.clientX, touch.clientY);
-        const targetRow = targetEl?.closest(".task-item");
-        
-        document.querySelectorAll(".task-item").forEach(r => r.classList.remove("drag-over-top", "drag-over-bottom", "drag-over-child"));
+            if (floatingGhostCard) {
+                floatingGhostCard.style.left = `${touch.clientX}px`;
+                floatingGhostCard.style.top = `${touch.clientY - 20}px`;
+            }
 
-        if (targetRow && targetRow.dataset.id !== touchDragTaskId) {
-            const rect = targetRow.getBoundingClientRect();
-            const relY = (touch.clientY - rect.top) / rect.height;
-            if (relY < 0.25) {
-                targetRow.classList.add("drag-over-top");
-            } else if (relY > 0.75) {
-                targetRow.classList.add("drag-over-bottom");
-            } else {
-                targetRow.classList.add("drag-over-child");
+            if (clientY < 80) {
+                window.scrollBy({ top: -12, behavior: 'auto' });
+            } else if (clientY > windowHeight - 80) {
+                window.scrollBy({ top: 12, behavior: 'auto' });
+            }
+
+            const targetEl = document.elementFromPoint(touch.clientX, touch.clientY);
+            const targetRow = targetEl?.closest(".task-item");
+            
+            document.querySelectorAll(".task-item").forEach(r => r.classList.remove("drag-over-top", "drag-over-bottom", "drag-over-child"));
+
+            if (targetRow && targetRow.dataset.id !== touchDragTaskId) {
+                const rect = targetRow.getBoundingClientRect();
+                const relY = (touch.clientY - rect.top) / rect.height;
+                if (relY < 0.25) {
+                    targetRow.classList.add("drag-over-top");
+                } else if (relY > 0.75) {
+                    targetRow.classList.add("drag-over-bottom");
+                } else {
+                    targetRow.classList.add("drag-over-child");
+                }
             }
         }
     }, { passive: false });
 
     handle.addEventListener("touchend", (e) => {
-        if (!touchDragTaskId) return;
-        if (floatingGhostCard) {
-            floatingGhostCard.remove();
-            floatingGhostCard = null;
+        if (!isDragging || !touchDragTaskId) {
+            cleanupAllGhostCards();
+            return;
         }
 
         const touch = e.changedTouches[0];
@@ -3819,9 +3849,7 @@ function setupTouchDrag(handle, row, taskId) {
             }
         }
 
-        document.querySelectorAll(".task-item").forEach(r => r.classList.remove("drag-over-top", "drag-over-bottom", "drag-over-child", "touch-dragging"));
-        touchDragTaskId = null;
-        touchDragElement = null;
+        cleanupAllGhostCards();
     });
 }
 
