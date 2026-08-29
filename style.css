@@ -1,16 +1,62 @@
-/* TaskFlow Premium Mobile-First & Desktop UI */
+/* TaskFlow Supreme Mobile & Desktop Experience */
 
 body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans JP", sans-serif;
   -webkit-tap-highlight-color: transparent;
+  user-select: none;
 }
 
-/* タスク行のスタイル (iOS HIG 44px タッチターゲット対応) */
+/* --- タスク行のラッパー & スワイプコンテナ --- */
+.task-row-wrapper {
+  position: relative;
+  overflow: hidden;
+  border-radius: 8px;
+  margin-bottom: 2px;
+  background-color: transparent;
+}
+
+.swipe-bg-complete {
+  position: absolute;
+  inset: 0;
+  background-color: #10b981; /* Emerald */
+  display: flex;
+  align-items: center;
+  padding-left: 20px;
+  color: white;
+  font-weight: bold;
+  font-size: 14px;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+  z-index: 1;
+}
+
+.swipe-bg-delete {
+  position: absolute;
+  inset: 0;
+  background-color: #ef4444; /* Rose */
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-right: 20px;
+  color: white;
+  font-weight: bold;
+  font-size: 14px;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+  z-index: 1;
+}
+
+/* タスク行のスタイル */
 .task-item {
-  transition: background-color 0.12s ease, border-color 0.12s ease;
-  min-height: 38px;
+  position: relative;
+  z-index: 2;
+  background-color: #ffffff;
+  transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.12s ease, border-color 0.12s ease;
+  min-height: 42px;
   border: 1.5px solid transparent;
   border-radius: 8px;
+  display: flex;
+  align-items: center;
 }
 
 .task-item:hover {
@@ -18,15 +64,15 @@ body {
 }
 
 .task-item.selected-row {
-  background-color: #e0e7ff !important;
-  border-color: #6366f1 !important;
-  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.2);
+  background-color: #eff6ff !important;
+  border-color: #3b82f6 !important;
 }
 
-.task-item.selected-row .task-input {
-  color: #312e81;
-  font-weight: 600;
-}
+/* レインボーインデントガイドライン */
+.indent-guide-1 { border-left: 2.5px solid #6366f1 !important; }
+.indent-guide-2 { border-left: 2.5px solid #ec4899 !important; }
+.indent-guide-3 { border-left: 2.5px solid #f59e0b !important; }
+.indent-guide-4 { border-left: 2.5px solid #10b981 !important; }
 
 /* 入力エリア */
 .task-input {
@@ -36,15 +82,16 @@ body {
   width: 100%;
   font-size: 15px; /* iOS 自動ズーム防止 */
   line-height: 1.5;
-  padding: 4px 6px;
+  padding: 6px 8px;
   border-radius: 6px;
   cursor: text;
+  user-select: text;
 }
 
 @media (min-width: 769px) {
   .task-input {
     font-size: 13.5px;
-    padding: 2px 4px;
+    padding: 3px 6px;
   }
 }
 
@@ -59,28 +106,85 @@ body {
   color: #94a3b8;
 }
 
-/* ドラッグオーバーのスタイル */
+/* --- 👆 ドラッグハンドル (44px HIG準拠) --- */
+.drag-handle {
+  touch-action: none !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  -webkit-touch-callout: none !important;
+  cursor: grab;
+  padding: 8px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #94a3b8;
+  transition: color 0.15s ease;
+}
+
+.drag-handle:active {
+  cursor: grabbing;
+  color: #4f46e5;
+}
+
+/* --- ✨ 立体フローティングゴーストカード --- */
+.floating-ghost-card {
+  position: fixed;
+  pointer-events: none;
+  z-index: 1000;
+  background: #ffffff;
+  border: 2px solid #6366f1;
+  border-radius: 12px;
+  box-shadow: 0 20px 35px -5px rgba(99, 102, 241, 0.35), 0 8px 16px -6px rgba(0, 0, 0, 0.1);
+  padding: 8px 14px;
+  font-size: 14px;
+  font-weight: bold;
+  color: #1e1b4b;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  transform: translate(-50%, -50%) scale(1.04);
+  opacity: 0.95;
+  transition: transform 0.05s ease-out;
+}
+
+/* ドロップ先のインジケーター */
 .drag-over-top {
-  border-top: 2px solid #4f46e5 !important;
+  border-top: 3px solid #4f46e5 !important;
+  position: relative;
+}
+.drag-over-top::before {
+  content: "";
+  position: absolute;
+  left: -4px;
+  top: -6px;
+  width: 9px;
+  height: 9px;
+  background-color: #4f46e5;
+  border-radius: 50%;
 }
 
 .drag-over-bottom {
-  border-bottom: 2px solid #4f46e5 !important;
+  border-bottom: 3px solid #4f46e5 !important;
+  position: relative;
+}
+.drag-over-bottom::after {
+  content: "";
+  position: absolute;
+  left: -4px;
+  bottom: -6px;
+  width: 9px;
+  height: 9px;
+  background-color: #4f46e5;
+  border-radius: 50%;
 }
 
 .drag-over-child {
   background-color: #e0e7ff !important;
-  border: 1.5px dashed #4f46e5 !important;
-}
-
-.dragging {
-  opacity: 0.3;
+  border: 2px dashed #4f46e5 !important;
 }
 
 .touch-dragging {
-  opacity: 0.5;
-  background-color: #e0e7ff !important;
-  border-radius: 0.5rem;
+  opacity: 0.25;
 }
 
 /* --- 📱 モバイルキーボード連動スマートツールバー --- */
@@ -122,7 +226,8 @@ body.mindmap-fullscreen #headerNav,
 body.mindmap-fullscreen #mobileActionBar,
 body.mindmap-fullscreen #btnMobileFab,
 body.mindmap-fullscreen #snoozeDrawer,
-body.mindmap-fullscreen #searchBarWrapper {
+body.mindmap-fullscreen #searchBarWrapper,
+body.mindmap-fullscreen #undoToast {
   display: none !important;
 }
 
@@ -135,6 +240,24 @@ body.mindmap-fullscreen #mindmapContainer {
   margin: 0 !important;
   height: 100vh !important;
   height: 100dvh !important;
+}
+
+/* --- ↩️ リアルタイム Undo (元に戻す) トースト --- */
+#undoToast {
+  position: fixed;
+  bottom: calc(4.5rem + env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%) translateY(20px);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 45;
+  transition: all 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+#undoToast.show {
+  transform: translateX(-50%) translateY(0);
+  opacity: 1;
+  pointer-events: auto;
 }
 
 /* --- 📅 期日バッジ --- */
@@ -169,21 +292,4 @@ body.mindmap-fullscreen #mindmapContainer {
   background-color: #eff6ff;
   color: #2563eb;
   border: 1px solid #bfdbfe;
-}
-
-/* --- 👆 モバイル完全対応ドラッグハンドル --- */
-.drag-handle {
-  touch-action: none !important;
-  user-select: none !important;
-  -webkit-user-select: none !important;
-  -webkit-touch-callout: none !important;
-  cursor: grab;
-  padding: 6px 8px; /* 指で触りやすい44px相当のタッチターゲット */
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.drag-handle:active {
-  cursor: grabbing;
 }

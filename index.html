@@ -219,25 +219,37 @@
     </button>
 
     <!-- 📱 キーボード連動スマートツールバー (入力時のみ出現) -->
-    <div id="mobileActionBar" class="fixed bottom-0 inset-x-0 bg-white/95 backdrop-blur-md border-t border-slate-200/90 py-1.5 px-3 flex items-center justify-around z-40 md:hidden shadow-lg">
-        <button id="btnMobileOutdent" class="flex flex-col items-center justify-center p-1.5 text-slate-600 active:text-indigo-600 rounded-lg text-[10px] font-bold">
-            <i class="fa-solid fa-outdent text-sm mb-0.5"></i><span>階層上げ</span>
+    <div id="mobileActionBar" class="fixed bottom-0 inset-x-0 bg-white/95 backdrop-blur-md border-t border-slate-200/90 py-1 px-2 flex items-center justify-between z-40 md:hidden shadow-lg">
+        <button id="btnMobileMoveUp" class="flex flex-col items-center justify-center p-1 text-slate-600 active:text-indigo-600 rounded-lg text-[9px] font-bold" title="上へ移動">
+            <i class="fa-solid fa-arrow-up text-xs mb-0.5"></i><span>上へ</span>
         </button>
-        <button id="btnMobileIndent" class="flex flex-col items-center justify-center p-1.5 text-slate-600 active:text-indigo-600 rounded-lg text-[10px] font-bold">
-            <i class="fa-solid fa-indent text-sm mb-0.5"></i><span>子タスク</span>
+        <button id="btnMobileMoveDown" class="flex flex-col items-center justify-center p-1 text-slate-600 active:text-indigo-600 rounded-lg text-[9px] font-bold" title="下へ移動">
+            <i class="fa-solid fa-arrow-down text-xs mb-0.5"></i><span>下へ</span>
         </button>
-        <button id="btnMobileBold" class="flex flex-col items-center justify-center p-1.5 text-slate-600 active:text-indigo-600 rounded-lg text-[10px] font-bold">
-            <i class="fa-solid fa-bold text-sm mb-0.5"></i><span>太字</span>
+        <button id="btnMobileOutdent" class="flex flex-col items-center justify-center p-1 text-slate-600 active:text-indigo-600 rounded-lg text-[9px] font-bold">
+            <i class="fa-solid fa-outdent text-xs mb-0.5"></i><span>親階層</span>
         </button>
-        <button id="btnMobileRed" class="flex flex-col items-center justify-center p-1.5 text-rose-600 active:bg-rose-50 rounded-lg text-[10px] font-bold">
-            <i class="fa-solid fa-droplet text-sm mb-0.5"></i><span>赤文字</span>
+        <button id="btnMobileIndent" class="flex flex-col items-center justify-center p-1 text-slate-600 active:text-indigo-600 rounded-lg text-[9px] font-bold">
+            <i class="fa-solid fa-indent text-xs mb-0.5"></i><span>子タスク</span>
         </button>
-        <button id="btnMobileAi" class="flex flex-col items-center justify-center p-1.5 text-purple-600 active:bg-purple-50 rounded-lg text-[10px] font-bold">
-            <i class="fa-solid fa-wand-magic-sparkles text-sm mb-0.5"></i><span>AI分解</span>
+        <button id="btnMobileBold" class="flex flex-col items-center justify-center p-1 text-slate-600 active:text-indigo-600 rounded-lg text-[9px] font-bold">
+            <i class="fa-solid fa-bold text-xs mb-0.5"></i><span>太字</span>
         </button>
-        <button id="btnMobileDelete" class="flex flex-col items-center justify-center p-1.5 text-slate-400 active:text-rose-600 rounded-lg text-[10px] font-bold">
-            <i class="fa-solid fa-trash-can text-sm mb-0.5"></i><span>削除</span>
+        <button id="btnMobileRed" class="flex flex-col items-center justify-center p-1 text-rose-600 active:bg-rose-50 rounded-lg text-[9px] font-bold">
+            <i class="fa-solid fa-droplet text-xs mb-0.5"></i><span>赤文字</span>
         </button>
+        <button id="btnMobileAi" class="flex flex-col items-center justify-center p-1 text-purple-600 active:bg-purple-50 rounded-lg text-[9px] font-bold">
+            <i class="fa-solid fa-wand-magic-sparkles text-xs mb-0.5"></i><span>AI</span>
+        </button>
+        <button id="btnMobileDelete" class="flex flex-col items-center justify-center p-1 text-slate-400 active:text-rose-600 rounded-lg text-[9px] font-bold">
+            <i class="fa-solid fa-trash-can text-xs mb-0.5"></i><span>削除</span>
+        </button>
+    </div>
+
+    <!-- ↩️ リアルタイム Undo (元に戻す) トースト -->
+    <div id="undoToast" class="bg-slate-900/95 text-white px-4 py-2.5 rounded-2xl shadow-2xl border border-slate-700/60 flex items-center space-x-3 text-xs font-semibold">
+        <span id="undoToastText">タスクを更新しました</span>
+        <button id="btnUndoToastAction" class="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg font-bold text-[11px] shadow-sm">元に戻す</button>
     </div>
 
     <!-- 📱 スマホ用 ボトムアクションシート (︙ メニュー) -->

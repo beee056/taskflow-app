@@ -133,6 +133,14 @@ function redo() {
 
 // --- イベント設定 ---
 function setupEventListeners() {
+
+    document.getElementById("btnMobileMoveUp")?.addEventListener("click", () => {
+        if (selectedTaskId) moveTaskUp(selectedTaskId);
+    });
+    document.getElementById("btnMobileMoveDown")?.addEventListener("click", () => {
+        if (selectedTaskId) moveTaskDown(selectedTaskId);
+    });
+
     document.getElementById("btnCloseSettingsModal")?.addEventListener("click", closeSettingsModal);
     document.getElementById("btnSettings")?.addEventListener("click", openSettingsModal);
 
@@ -205,13 +213,16 @@ function setupEventListeners() {
             document.getElementById("btnMobileFab")?.classList.add("opacity-0", "pointer-events-none");
         }
     });
-    document.addEventListener("focusout", (e) => {
-        setTimeout(() => {
-            if (!document.activeElement || !document.activeElement.classList.contains("task-input")) {
-                document.getElementById("mobileActionBar")?.classList.remove("active");
-                document.getElementById("btnMobileFab")?.classList.remove("opacity-0", "pointer-events-none");
-            }
-        }, 150);
+    // 📱 モバイル 1行上下移動ボタン
+    document.getElementById("btnMobileMoveUp")?.addEventListener("click", (e) => {
+        e.preventDefault();
+        const activeId = getActiveOrSelectedTaskId();
+        if (activeId) moveTaskUp(activeId);
+    });
+    document.getElementById("btnMobileMoveDown")?.addEventListener("click", (e) => {
+        e.preventDefault();
+        const activeId = getActiveOrSelectedTaskId();
+        if (activeId) moveTaskDown(activeId);
     });
 
 
@@ -1710,12 +1721,21 @@ function createTaskElement(task, parent, index) {
     }
 
     const wrapper = document.createElement("div");
+    wrapper.className = "task-row-wrapper flex flex-col";
     if (parent === null && index > 0) {
-        wrapper.className = "flex flex-col mt-3 pt-2 border-t border-slate-200/60";
-    } else {
-        wrapper.className = "flex flex-col";
+        wrapper.className += " mt-3 pt-2 border-t border-slate-200/60";
     }
     wrapper.dataset.id = task.id;
+
+    // Swipe backgrounds for mobile
+    const compBg = document.createElement("div");
+    compBg.className = "swipe-bg-complete";
+    compBg.innerHTML = '<i class="fa-solid fa-check mr-2"></i><span>完了</span>';
+    const delBg = document.createElement("div");
+    delBg.className = "swipe-bg-delete";
+    delBg.innerHTML = '<span>削除</span><i class="fa-solid fa-trash-can ml-2"></i>';
+    wrapper.appendChild(compBg);
+    wrapper.appendChild(delBg);
 
     const row = document.createElement("div");
     row.className = `task-item flex items-center space-x-1.5 py-0.5 px-1.5 rounded hover:bg-slate-100/90 group relative cursor-grab active:cursor-grabbing ${selectedTaskIds.has(task.id) ? 'selected-row' : ''} ${isSelfMatch && currentSearchQuery ? 'bg-amber-50/80 ring-1 ring-amber-300' : ''}`;
@@ -1732,6 +1752,8 @@ function createTaskElement(task, parent, index) {
     handle.className = "drag-handle text-slate-300 group-hover:text-slate-500 cursor-grab active:cursor-grabbing p-0.5 select-none text-xs flex items-center";
     handle.innerHTML = '<i class="fa-solid fa-grip-vertical text-[10px]"></i>';
     setupDragEvents(handle, row, task.id);
+    setupTouchDrag(handle, row, task.id);
+    setupSwipeActions(row, wrapper, task.id);
 
     // 📂 折りたたみ・展開トグルボタン (▼ / ▶)
     const toggleBtn = document.createElement("button");
@@ -3593,4 +3615,280 @@ function switchView(mode) {
         listBtn?.classList.remove("text-slate-500");
         renderTree();
     }
+}
+
+// --- ↩️ リアルタイム Undo (元に戻す) トースト ---
+let undoToastTimeout = null;
+function showUndoToast(msg) {
+    const toast = document.getElementById("undoToast");
+    const text = document.getElementById("undoToastText");
+    const btn = document.getElementById("btnUndoToastAction");
+    if (!toast || !text) return;
+
+    text.textContent = msg;
+    toast.classList.add("show");
+    
+    if (undoToastTimeout) clearTimeout(undoToastTimeout);
+    undoToastTimeout = setTimeout(() => {
+        toast.classList.remove("show");
+    }, 4000);
+
+    btn.onclick = () => {
+        undo();
+        toast.classList.remove("show");
+    };
+}
+
+// --- ⬆ ⬇ タスクの1行上下移動 ---
+function moveTaskUp(taskId) {
+    if (!taskId) return;
+    collectTreeData();
+    pushHistory();
+    function moveInArray(arr) {
+        for (let i = 0; i < arr.length; i++) {
+            if (arr[i].id === taskId) {
+                if (i > 0) {
+                    const temp = arr[i];
+                    arr[i] = arr[i - 1];
+                    arr[i - 1] = temp;
+                    return true;
+                }
+                return false;
+            }
+            if (arr[i].children && arr[i].children.length > 0) {
+                if (moveInArray(arr[i].children)) return true;
+            }
+        }
+        return false;
+    }
+    if (moveInArray(taskTree)) {
+        renderTree();
+        saveFileData();
+        const row = document.querySelector(`.task-item[data-id="${taskId}"]`);
+        row?.classList.add("selected-row");
+        row?.querySelector(".task-input")?.focus();
+        try { navigator.vibrate?.(15); } catch(e) {}
+    }
+}
+
+function moveTaskDown(taskId) {
+    if (!taskId) return;
+    collectTreeData();
+    pushHistory();
+    function moveInArray(arr) {
+        for (let i = 0; i < arr.length; i++) {
+            if (arr[i].id === taskId) {
+                if (i < arr.length - 1) {
+                    const temp = arr[i];
+                    arr[i] = arr[i + 1];
+                    arr[i + 1] = temp;
+                    return true;
+                }
+                return false;
+            }
+            if (arr[i].children && arr[i].children.length > 0) {
+                if (moveInArray(arr[i].children)) return true;
+            }
+        }
+        return false;
+    }
+    if (moveInArray(taskTree)) {
+        renderTree();
+        saveFileData();
+        const row = document.querySelector(`.task-item[data-id="${taskId}"]`);
+        row?.classList.add("selected-row");
+    }
+}
+
+// --- 👆 ✨ 立体フローティングD&D & スワイプアクション ---
+let floatingGhostCard = null;
+
+function setupTouchDrag(handle, row, taskId) {
+    handle.addEventListener("touchstart", (e) => {
+        if (e.touches.length !== 1) return;
+        e.preventDefault();
+        touchDragTaskId = taskId;
+        touchDragElement = row;
+        row.classList.add("touch-dragging");
+        
+        // 立体ゴーストカードの生成
+        const task = findTaskById(taskId);
+        if (task) {
+            floatingGhostCard = document.createElement("div");
+            floatingGhostCard.className = "floating-ghost-card";
+            const childCount = task.children ? task.children.length : 0;
+            const badge = childCount > 0 ? `<span class="px-1.5 py-0.5 bg-indigo-100 text-indigo-700 rounded-md text-[10px] font-bold">📁 +${childCount}件</span>` : "";
+            floatingGhostCard.innerHTML = `<i class="fa-solid fa-grip-vertical text-indigo-500"></i><span class="truncate max-w-[180px]">${encodeXml(task.text || "タスク")}</span>${badge}`;
+            document.body.appendChild(floatingGhostCard);
+            floatingGhostCard.style.left = `${e.touches[0].clientX}px`;
+            floatingGhostCard.style.top = `${e.touches[0].clientY - 20}px`;
+        }
+
+        try { navigator.vibrate?.(20); } catch(err) {}
+    }, { passive: false });
+
+    handle.addEventListener("touchmove", (e) => {
+        if (!touchDragTaskId) return;
+        e.preventDefault();
+        
+        const touch = e.touches[0];
+        const clientY = touch.clientY;
+        const windowHeight = window.innerHeight;
+
+        // ゴーストカード追従
+        if (floatingGhostCard) {
+            floatingGhostCard.style.left = `${touch.clientX}px`;
+            floatingGhostCard.style.top = `${touch.clientY - 20}px`;
+        }
+
+        // 自動エッジスクロール
+        if (clientY < 80) {
+            window.scrollBy({ top: -12, behavior: 'auto' });
+        } else if (clientY > windowHeight - 80) {
+            window.scrollBy({ top: 12, behavior: 'auto' });
+        }
+
+        const targetEl = document.elementFromPoint(touch.clientX, touch.clientY);
+        const targetRow = targetEl?.closest(".task-item");
+        
+        document.querySelectorAll(".task-item").forEach(r => r.classList.remove("drag-over-top", "drag-over-bottom", "drag-over-child"));
+
+        if (targetRow && targetRow.dataset.id !== touchDragTaskId) {
+            const rect = targetRow.getBoundingClientRect();
+            const relY = (touch.clientY - rect.top) / rect.height;
+            if (relY < 0.25) {
+                targetRow.classList.add("drag-over-top");
+            } else if (relY > 0.75) {
+                targetRow.classList.add("drag-over-bottom");
+            } else {
+                targetRow.classList.add("drag-over-child");
+            }
+        }
+    }, { passive: false });
+
+    handle.addEventListener("touchend", (e) => {
+        if (!touchDragTaskId) return;
+        if (floatingGhostCard) {
+            floatingGhostCard.remove();
+            floatingGhostCard = null;
+        }
+
+        const touch = e.changedTouches[0];
+        const targetEl = document.elementFromPoint(touch.clientX, touch.clientY);
+        const targetRow = targetEl?.closest(".task-item");
+
+        if (targetRow && targetRow.dataset.id !== touchDragTaskId) {
+            const targetId = targetRow.dataset.id;
+            const rect = targetRow.getBoundingClientRect();
+            const relY = (touch.clientY - rect.top) / rect.height;
+            const dropPosition = relY < 0.25 ? "above" : relY > 0.75 ? "below" : "child";
+
+            pushHistory();
+            const movedTask = removeTaskById(touchDragTaskId);
+            if (movedTask) {
+                if (dropPosition === "child") {
+                    const targetTask = findTaskById(targetId);
+                    if (targetTask) {
+                        if (!targetTask.children) targetTask.children = [];
+                        targetTask.children.push(movedTask);
+                    }
+                } else if (dropPosition === "above") {
+                    insertTaskRelative(movedTask, targetId, "above");
+                } else {
+                    insertTaskRelative(movedTask, targetId, "below");
+                }
+                renderTree();
+                saveFileData();
+                try { navigator.vibrate?.(25); } catch(err) {}
+                showUndoToast("タスクを並べ替えました");
+            }
+        }
+
+        document.querySelectorAll(".task-item").forEach(r => r.classList.remove("drag-over-top", "drag-over-bottom", "drag-over-child", "touch-dragging"));
+        touchDragTaskId = null;
+        touchDragElement = null;
+    });
+}
+
+// --- 👈 👉 スワイプアクション (右スワイプで完了 / 左スワイプで削除) ---
+function setupSwipeActions(row, wrapper, taskId) {
+    let startX = 0;
+    let startY = 0;
+    let isHorizontalSwipe = false;
+    const completeBg = wrapper.querySelector(".swipe-bg-complete");
+    const deleteBg = wrapper.querySelector(".swipe-bg-delete");
+
+    row.addEventListener("touchstart", (e) => {
+        if (e.target.closest(".drag-handle") || e.target.closest("input") || e.target.closest("button")) return;
+        startX = e.touches[0].clientX;
+        startY = e.touches[0].clientY;
+        isHorizontalSwipe = false;
+        row.style.transition = "none";
+    }, { passive: true });
+
+    row.addEventListener("touchmove", (e) => {
+        if (e.target.closest(".drag-handle") || e.target.closest("input") || e.target.closest("button")) return;
+        const currentX = e.touches[0].clientX;
+        const currentY = e.touches[0].clientY;
+        const dx = currentX - startX;
+        const dy = currentY - startY;
+
+        if (!isHorizontalSwipe && Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) {
+            isHorizontalSwipe = true;
+        }
+
+        if (isHorizontalSwipe) {
+            e.preventDefault();
+            row.style.transform = `translateX(${dx}px)`;
+            if (dx > 30) {
+                if (completeBg) completeBg.style.opacity = Math.min(1, (dx - 30) / 60);
+                if (deleteBg) deleteBg.style.opacity = 0;
+            } else if (dx < -30) {
+                if (deleteBg) deleteBg.style.opacity = Math.min(1, (-dx - 30) / 60);
+                if (completeBg) completeBg.style.opacity = 0;
+            } else {
+                if (completeBg) completeBg.style.opacity = 0;
+                if (deleteBg) deleteBg.style.opacity = 0;
+            }
+        }
+    }, { passive: false });
+
+    row.addEventListener("touchend", (e) => {
+        if (!isHorizontalSwipe) return;
+        const endX = e.changedTouches[0].clientX;
+        const dx = endX - startX;
+        row.style.transition = "transform 0.2s cubic-bezier(0.16, 1, 0.3, 1)";
+
+        if (dx > 85) {
+            // 右スワイプ: 完了トグル
+            row.style.transform = "translateX(100%)";
+            setTimeout(() => {
+                const task = findTaskById(taskId);
+                if (task) {
+                    pushHistory();
+                    task.completed = !task.completed;
+                    renderTree();
+                    saveFileData();
+                    try { navigator.vibrate?.([15, 40, 15]); } catch(err) {}
+                    showUndoToast(task.completed ? "タスクを完了にしました" : "未完了に戻しました");
+                }
+            }, 180);
+        } else if (dx < -85) {
+            // 左スワイプ: 削除
+            row.style.transform = "translateX(-100%)";
+            setTimeout(() => {
+                pushHistory();
+                removeTaskById(taskId);
+                renderTree();
+                saveFileData();
+                try { navigator.vibrate?.(30); } catch(err) {}
+                showUndoToast("タスクを削除しました");
+            }, 180);
+        } else {
+            row.style.transform = "translateX(0)";
+            if (completeBg) completeBg.style.opacity = 0;
+            if (deleteBg) deleteBg.style.opacity = 0;
+        }
+        isHorizontalSwipe = false;
+    });
 }
