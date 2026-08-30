@@ -154,13 +154,10 @@ function setupEventListeners() {
     document.getElementById("btnSheetClose")?.addEventListener("click", closeSheet);
 
     document.getElementById("btnSheetAi")?.addEventListener("click", () => { closeSheet(); openCommandPalette(); });
-    document.getElementById("btnSheetMarkdown")?.addEventListener("click", () => { closeSheet(); openMarkdownEditorModal(); });
     document.getElementById("btnSheetArchive")?.addEventListener("click", () => { closeSheet(); openArchiveModal(); });
-    document.getElementById("btnSheetPomodoro")?.addEventListener("click", () => { closeSheet(); document.getElementById("pomodoroModal")?.classList.remove("hidden"); });
     document.getElementById("btnSheetExportJson")?.addEventListener("click", () => { closeSheet(); exportJsonFile(); });
     document.getElementById("btnSheetImportJson")?.addEventListener("click", () => { closeSheet(); document.getElementById("jsonFileInput")?.click(); });
-    document.getElementById("btnSheetExportOpml")?.addEventListener("click", () => { closeSheet(); exportOpmlFile(); });
-    document.getElementById("btnSheetExportHtml")?.addEventListener("click", () => { closeSheet(); exportStandaloneHtmlFile(); });
+    document.getElementById("btnSheetShare")?.addEventListener("click", () => { closeSheet(); shareTaskList(); });
     document.getElementById("btnSheetSettings")?.addEventListener("click", () => { closeSheet(); openSettingsModal(); });
 
     // 🔍 モバイル検索トグル
@@ -414,24 +411,6 @@ function setupEventListeners() {
         const activeId = getActiveOrSelectedTaskId();
         if (activeId) outdentTask(activeId);
     });
-    document.getElementById("btnMobileBold")?.addEventListener("click", (e) => {
-        e.preventDefault();
-        const activeId = getActiveOrSelectedTaskId();
-        if (activeId) toggleTaskFormat(activeId, 'isBold');
-    });
-    document.getElementById("btnMobileRed")?.addEventListener("click", (e) => {
-        e.preventDefault();
-        const activeId = getActiveOrSelectedTaskId();
-        if (activeId) toggleTaskFormat(activeId, 'isRed');
-    });
-    document.getElementById("btnMobileAi")?.addEventListener("click", (e) => {
-        e.preventDefault();
-        const activeId = getActiveOrSelectedTaskId();
-        if (activeId) {
-            const task = findTaskById(activeId);
-            if (task) decomposeTaskWithAi(task);
-        }
-    });
     document.getElementById("btnMobileDelete")?.addEventListener("click", (e) => {
         e.preventDefault();
         const activeId = getActiveOrSelectedTaskId();
@@ -441,6 +420,10 @@ function setupEventListeners() {
             renderActiveMindmap();
             showToast("タスクを削除しました", "info");
         }
+    });
+    document.getElementById("btnMobileShare")?.addEventListener("click", (e) => {
+        e.preventDefault();
+        shareTaskList();
     });
 
     document.getElementById("btnGlobalAdd")?.addEventListener("click", () => {
@@ -1803,7 +1786,7 @@ function createTaskElement(task, parent, index) {
 
     // バッジコンテナ (URLバッジ + 折りたたみ件数バッジ)
     const badgesContainer = document.createElement("div");
-    badgesContainer.className = "flex items-center space-x-1 shrink-0 select-none";
+    badgesContainer.className = "badges-container flex items-center space-x-1 shrink-0 select-none";
 
     
     if (task.dueDate) {
@@ -1843,26 +1826,9 @@ function createTaskElement(task, parent, index) {
         badgesContainer.appendChild(urlBadge);
     }
 
+    // PC専用アクションボタン群（スマホでは非表示、フッターツールバーで操作）
     const actionGroup = document.createElement("div");
-    actionGroup.className = "action-btn flex items-center space-x-0.5 pl-1 select-none";
-
-    const btnCalendar = document.createElement("button");
-    btnCalendar.className = "p-1 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded text-[11px] transition";
-    btnCalendar.title = "📅 Googleカレンダーに予定登録";
-    btnCalendar.innerHTML = '<i class="fa-regular fa-calendar-plus"></i>';
-    btnCalendar.addEventListener("click", (e) => {
-        e.stopPropagation();
-        addToGoogleCalendar(task.text);
-    });
-
-    const btnSnooze = document.createElement("button");
-    btnSnooze.className = "p-1 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded text-[11px] transition";
-    btnSnooze.title = "⏳ 一時保留（3時間後に自動消滅）";
-    btnSnooze.innerHTML = '<i class="fa-solid fa-hourglass-half"></i>';
-    btnSnooze.addEventListener("click", (e) => {
-        e.stopPropagation();
-        snoozeTask(task.id);
-    });
+    actionGroup.className = "action-btn hidden md:flex items-center space-x-0.5 pl-1 select-none";
 
     const btnAi = document.createElement("button");
     btnAi.className = "p-1 text-slate-400 hover:text-purple-600 hover:bg-purple-50 rounded text-[11px] transition";
@@ -1884,8 +1850,6 @@ function createTaskElement(task, parent, index) {
         renderActiveMindmap();
     });
 
-    actionGroup.appendChild(btnCalendar);
-    actionGroup.appendChild(btnSnooze);
     actionGroup.appendChild(btnAi);
     actionGroup.appendChild(btnDel);
 
@@ -2031,7 +1995,8 @@ async function openDriveFileByName(fileName) {
 }
 
 // --- キーボード＆インライン編集イベント ---
-function setupInputEvents(input, badgesContainer, task, parent, index) {
+function setupInputEvents(input, task, parent, index) {
+    if (!task) return;
     let compositionJustEnded = false;
 
     input.addEventListener("compositionstart", () => {
@@ -2046,8 +2011,11 @@ function setupInputEvents(input, badgesContainer, task, parent, index) {
         }, 80);
     });
 
-    input.addEventListener("focus", () => { lastFocusedTaskId = task.id; });
+    input.addEventListener("focus", () => { 
+        if (task && task.id) lastFocusedTaskId = task.id; 
+    });
     input.addEventListener("blur", () => {
+        if (!task) return;
         let text = input.value.trim();
         const urlMatch = text.match(/(https?:\/\/[^\s]+)/);
         if (urlMatch) {
@@ -2057,7 +2025,10 @@ function setupInputEvents(input, badgesContainer, task, parent, index) {
         }
         task.text = text;
         updateTaskInputStyles(input, task);
-        renderBadges(badgesContainer, task.text, task);
+        const badgesContainer = input.parentElement ? input.parentElement.querySelector(".badges-container") : null;
+        if (badgesContainer) {
+            renderBadges(badgesContainer, task.text, task);
+        }
         saveFileData();
         renderActiveMindmap();
     });
@@ -2674,6 +2645,40 @@ async function runAiExtract() {
     }
 }
 
+// --- 📱 Web Share API & タスク共有 ---
+async function shareTaskList() {
+    collectTreeData();
+    try {
+        let md = "";
+        try {
+            if (window.TaskStorage && window.TaskStorage.exportAsMarkdown) {
+                md = await TaskStorage.exportAsMarkdown(currentFileName);
+            }
+        } catch(e) {}
+        
+        if (!md) {
+            md = `# ${currentFileName}\n\n` + taskTree.map(t => `- [${t.completed ? 'x' : ' '}] ${t.text}`).join('\n');
+        }
+        
+        if (navigator.share) {
+            await navigator.share({
+                title: `TaskFlow - ${currentFileName}`,
+                text: md
+            });
+            showToast("タスクリストを共有しました", "success");
+        } else if (navigator.clipboard) {
+            await navigator.clipboard.writeText(md);
+            showToast("📋 タスク一覧をクリップボードにコピーしました！", "success");
+        } else {
+            showToast("共有機能がサポートされていません", "error");
+        }
+    } catch (err) {
+        if (err.name !== "AbortError") {
+            showToast("共有に失敗しました", "error");
+        }
+    }
+}
+
 // --- カスタムモーダル ---
 function showCustomPrompt(title, desc) {
     return new Promise((resolve) => {
@@ -2684,16 +2689,22 @@ function showCustomPrompt(title, desc) {
         const btnOk = document.getElementById("btnCustomPromptOk");
         const btnCancel = document.getElementById("btnCustomPromptCancel");
 
+        if (!modal || !btnOk || !btnCancel) {
+            const res = window.prompt(`${title}\n${desc || ''}`);
+            resolve(res);
+            return;
+        }
+
         if (titleEl) titleEl.textContent = title;
         if (descEl) descEl.textContent = desc;
         if (inputEl) inputEl.value = "";
-        modal?.classList.remove("hidden");
+        modal.classList.remove("hidden");
         inputEl?.focus();
 
         function cleanup() {
-            modal?.classList.add("hidden");
-            btnOk?.removeEventListener("click", onOk);
-            btnCancel?.removeEventListener("click", onCancel);
+            modal.classList.add("hidden");
+            btnOk.removeEventListener("click", onOk);
+            btnCancel.removeEventListener("click", onCancel);
             inputEl?.removeEventListener("keydown", onKey);
         }
 
@@ -2713,8 +2724,8 @@ function showCustomPrompt(title, desc) {
             else if (e.key === "Escape") onCancel();
         }
 
-        btnOk?.addEventListener("click", onOk);
-        btnCancel?.addEventListener("click", onCancel);
+        btnOk.addEventListener("click", onOk);
+        btnCancel.addEventListener("click", onCancel);
         inputEl?.addEventListener("keydown", onKey);
     });
 }
@@ -2727,14 +2738,20 @@ function showCustomConfirm(title, message) {
         const btnOk = document.getElementById("btnCustomConfirmOk");
         const btnCancel = document.getElementById("btnCustomConfirmCancel");
 
+        if (!modal || !btnOk || !btnCancel) {
+            const res = window.confirm(`${title}\n\n${message}`);
+            resolve(res);
+            return;
+        }
+
         if (titleEl) titleEl.textContent = title;
         if (msgEl) msgEl.textContent = message;
-        modal?.classList.remove("hidden");
+        modal.classList.remove("hidden");
 
         function cleanup() {
-            modal?.classList.add("hidden");
-            btnOk?.removeEventListener("click", onOk);
-            btnCancel?.removeEventListener("click", onCancel);
+            modal.classList.add("hidden");
+            btnOk.removeEventListener("click", onOk);
+            btnCancel.removeEventListener("click", onCancel);
         }
 
         function onOk() {
@@ -2747,8 +2764,8 @@ function showCustomConfirm(title, message) {
             resolve(false);
         }
 
-        btnOk?.addEventListener("click", onOk);
-        btnCancel?.addEventListener("click", onCancel);
+        btnOk.addEventListener("click", onOk);
+        btnCancel.addEventListener("click", onCancel);
     });
 }
 

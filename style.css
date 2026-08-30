@@ -138,6 +138,7 @@ body {
 
 /* --- 📱 スマホ時アクションボタン非表示 --- */
 @media (max-width: 768px) {
+  .action-btn,
   .task-actions,
   .task-item-actions,
   .task-hover-actions {

@@ -50,7 +50,7 @@
     <!-- CSS & Libraries -->
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
-    <link rel="stylesheet" href="style.css?v=20260830_swipe_fix">
+    <link rel="stylesheet" href="style.css?v=20260830_supreme_v4">
     <script src="https://cdn.jsdelivr.net/npm/dexie@4/dist/dexie.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
     <script src="https://cdn.jsdelivr.net/npm/markmap-view@0.17"></script>
@@ -194,10 +194,10 @@
             
             <!-- リスト操作 (完了一括削除 / 全消去) -->
             <div class="flex items-center space-x-1">
-                <button id="btnDeleteCompleted" class="px-2 py-1 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg text-xs font-medium transition" title="完了済みタスクを削除">
+                <button id="btnDeleteCompleted" class="px-3 py-2 min-h-[44px] text-slate-400 hover:text-amber-600 active:text-amber-600 hover:bg-amber-50 active:bg-amber-50 rounded-lg text-xs font-medium transition" title="完了済みタスクを削除">
                     <i class="fa-solid fa-check-double mr-1"></i><span class="hidden sm:inline">完了削除</span>
                 </button>
-                <button id="btnClearAll" class="px-2 py-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg text-xs font-medium transition" title="全消去">
+                <button id="btnClearAll" class="px-3 py-2 min-h-[44px] text-slate-400 hover:text-rose-600 active:text-rose-600 hover:bg-rose-50 active:bg-rose-50 rounded-lg text-xs font-medium transition" title="全消去">
                     <i class="fa-solid fa-broom mr-1"></i><span class="hidden sm:inline">全消去</span>
                 </button>
             </div>
@@ -242,30 +242,24 @@
     </button>
 
     <!-- 📱 キーボード連動スマートツールバー (入力時のみ出現) -->
-    <div id="mobileActionBar" class="fixed bottom-0 inset-x-0 bg-white/95 backdrop-blur-md border-t border-slate-200/90 py-1 px-2 flex items-center justify-between z-40 md:hidden shadow-lg">
-        <button id="btnMobileMoveUp" class="flex flex-col items-center justify-center p-1 text-slate-600 active:text-indigo-600 rounded-lg text-[9px] font-bold" title="上へ移動">
-            <i class="fa-solid fa-arrow-up text-xs mb-0.5"></i><span>上へ</span>
+    <div id="mobileActionBar" class="fixed bottom-0 inset-x-0 bg-white/95 backdrop-blur-md border-t border-slate-200/90 py-1.5 px-3 flex items-center justify-around z-40 md:hidden shadow-lg">
+        <button id="btnMobileMoveUp" class="flex flex-col items-center justify-center min-w-[44px] min-h-[44px] text-slate-600 active:text-indigo-600 active:bg-indigo-50 rounded-lg text-[10px] font-bold" title="上へ移動">
+            <i class="fa-solid fa-arrow-up text-sm mb-0.5"></i><span>上へ</span>
         </button>
-        <button id="btnMobileMoveDown" class="flex flex-col items-center justify-center p-1 text-slate-600 active:text-indigo-600 rounded-lg text-[9px] font-bold" title="下へ移動">
-            <i class="fa-solid fa-arrow-down text-xs mb-0.5"></i><span>下へ</span>
+        <button id="btnMobileMoveDown" class="flex flex-col items-center justify-center min-w-[44px] min-h-[44px] text-slate-600 active:text-indigo-600 active:bg-indigo-50 rounded-lg text-[10px] font-bold" title="下へ移動">
+            <i class="fa-solid fa-arrow-down text-sm mb-0.5"></i><span>下へ</span>
         </button>
-        <button id="btnMobileOutdent" class="flex flex-col items-center justify-center p-1 text-slate-600 active:text-indigo-600 rounded-lg text-[9px] font-bold">
-            <i class="fa-solid fa-outdent text-xs mb-0.5"></i><span>親階層</span>
+        <button id="btnMobileOutdent" class="flex flex-col items-center justify-center min-w-[44px] min-h-[44px] text-slate-600 active:text-indigo-600 active:bg-indigo-50 rounded-lg text-[10px] font-bold">
+            <i class="fa-solid fa-outdent text-sm mb-0.5"></i><span>親階層</span>
         </button>
-        <button id="btnMobileIndent" class="flex flex-col items-center justify-center p-1 text-slate-600 active:text-indigo-600 rounded-lg text-[9px] font-bold">
-            <i class="fa-solid fa-indent text-xs mb-0.5"></i><span>子タスク</span>
+        <button id="btnMobileIndent" class="flex flex-col items-center justify-center min-w-[44px] min-h-[44px] text-slate-600 active:text-indigo-600 active:bg-indigo-50 rounded-lg text-[10px] font-bold">
+            <i class="fa-solid fa-indent text-sm mb-0.5"></i><span>子タスク</span>
         </button>
-        <button id="btnMobileBold" class="flex flex-col items-center justify-center p-1 text-slate-600 active:text-indigo-600 rounded-lg text-[9px] font-bold">
-            <i class="fa-solid fa-bold text-xs mb-0.5"></i><span>太字</span>
+        <button id="btnMobileDelete" class="flex flex-col items-center justify-center min-w-[44px] min-h-[44px] text-slate-400 active:text-rose-600 active:bg-rose-50 rounded-lg text-[10px] font-bold">
+            <i class="fa-solid fa-trash-can text-sm mb-0.5"></i><span>削除</span>
         </button>
-        <button id="btnMobileRed" class="flex flex-col items-center justify-center p-1 text-rose-600 active:bg-rose-50 rounded-lg text-[9px] font-bold">
-            <i class="fa-solid fa-droplet text-xs mb-0.5"></i><span>赤文字</span>
-        </button>
-        <button id="btnMobileAi" class="flex flex-col items-center justify-center p-1 text-purple-600 active:bg-purple-50 rounded-lg text-[9px] font-bold">
-            <i class="fa-solid fa-wand-magic-sparkles text-xs mb-0.5"></i><span>AI</span>
-        </button>
-        <button id="btnMobileDelete" class="flex flex-col items-center justify-center p-1 text-slate-400 active:text-rose-600 rounded-lg text-[9px] font-bold">
-            <i class="fa-solid fa-trash-can text-xs mb-0.5"></i><span>削除</span>
+        <button id="btnMobileShare" class="flex flex-col items-center justify-center min-w-[44px] min-h-[44px] text-slate-600 active:text-emerald-600 active:bg-emerald-50 rounded-lg text-[10px] font-bold">
+            <i class="fa-solid fa-share-from-square text-sm mb-0.5"></i><span>共有</span>
         </button>
     </div>
 
@@ -286,14 +280,8 @@
                 <button id="btnSheetAi" class="p-3 bg-purple-50 active:bg-purple-100 text-purple-700 rounded-xl font-bold flex items-center space-x-2">
                     <i class="fa-solid fa-wand-magic-sparkles text-base"></i><span>AIツール</span>
                 </button>
-                <button id="btnSheetMarkdown" class="p-3 bg-indigo-50 active:bg-indigo-100 text-indigo-700 rounded-xl font-bold flex items-center space-x-2">
-                    <i class="fa-solid fa-file-pen text-base"></i><span>Markdown編集</span>
-                </button>
                 <button id="btnSheetArchive" class="p-3 bg-amber-50 active:bg-amber-100 text-amber-700 rounded-xl font-bold flex items-center space-x-2">
                     <i class="fa-solid fa-box-archive text-base"></i><span>完了ログ</span>
-                </button>
-                <button id="btnSheetPomodoro" class="p-3 bg-rose-50 active:bg-rose-100 text-rose-700 rounded-xl font-bold flex items-center space-x-2">
-                    <i class="fa-solid fa-bullseye text-base"></i><span>集中タイマー</span>
                 </button>
                 <button id="btnSheetExportJson" class="p-3 bg-slate-50 active:bg-slate-100 text-slate-700 rounded-xl font-medium flex items-center space-x-2">
                     <i class="fa-solid fa-download text-base text-slate-500"></i><span>JSON保存</span>
@@ -301,11 +289,8 @@
                 <button id="btnSheetImportJson" class="p-3 bg-slate-50 active:bg-slate-100 text-slate-700 rounded-xl font-medium flex items-center space-x-2">
                     <i class="fa-solid fa-upload text-base text-slate-500"></i><span>JSON復元</span>
                 </button>
-                <button id="btnSheetExportOpml" class="p-3 bg-slate-50 active:bg-slate-100 text-slate-700 rounded-xl font-medium flex items-center space-x-2">
-                    <i class="fa-solid fa-file-code text-base text-slate-500"></i><span>OPML出力</span>
-                </button>
-                <button id="btnSheetExportHtml" class="p-3 bg-emerald-50 active:bg-emerald-100 text-emerald-700 rounded-xl font-medium flex items-center space-x-2">
-                    <i class="fa-solid fa-file-export text-base text-emerald-600"></i><span>HTML書き出し</span>
+                <button id="btnSheetShare" class="p-3 bg-emerald-50 active:bg-emerald-100 text-emerald-700 rounded-xl font-bold flex items-center space-x-2 col-span-2">
+                    <i class="fa-solid fa-share-from-square text-base"></i><span>タスクリストを共有</span>
                 </button>
             </div>
 
@@ -444,7 +429,30 @@
         </div>
     </div>
 
-        
+    <!-- ⚠️ カスタム確認モーダル (全消去等) -->
+    <div id="customConfirmModal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl border border-slate-100 space-y-4">
+            <h3 id="customConfirmTitle" class="text-sm font-bold text-slate-900">確認</h3>
+            <p id="customConfirmMessage" class="text-xs text-slate-600 leading-relaxed whitespace-pre-line"></p>
+            <div class="flex items-center justify-end space-x-2 pt-2 border-t border-slate-100">
+                <button id="btnCustomConfirmCancel" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition">キャンセル</button>
+                <button id="btnCustomConfirmOk" class="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl text-xs shadow-sm transition">実行する</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ✏️ カスタム入力プロンプトモーダル (新規リスト作成等) -->
+    <div id="customPromptModal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl border border-slate-100 space-y-3">
+            <h3 id="customPromptTitle" class="text-sm font-bold text-slate-900">入力</h3>
+            <p id="customPromptDesc" class="text-xs text-slate-500"></p>
+            <input type="text" id="customPromptInput" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+            <div class="flex items-center justify-end space-x-2 pt-2 border-t border-slate-100">
+                <button id="btnCustomPromptCancel" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition">キャンセル</button>
+                <button id="btnCustomPromptOk" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs shadow-sm transition">決定</button>
+            </div>
+        </div>
+    </div>
 
     <!-- Toast Notification -->
     <div id="toastNotification" class="fixed top-4 right-4 z-50 bg-slate-900/90 backdrop-blur-md text-white text-xs px-4 py-2.5 rounded-xl shadow-xl border border-white/10 flex items-center space-x-2 transition-all duration-200 opacity-0 pointer-events-none transform translate-y-[-10px]">
@@ -453,11 +461,11 @@
     </div>
 
     <!-- Scripts -->
-    <script src="storage.js?v=20260830_swipe_fix"></script>
-    <script src="ai-client.js?v=20260830_swipe_fix"></script>
-    <script src="ogp-client.js?v=20260830_swipe_fix"></script>
-    <script src="gdrive-sync.js?v=20260830_swipe_fix"></script>
-    <script src="app.js?v=20260830_swipe_fix"></script>
+    <script src="storage.js?v=20260830_supreme_v4"></script>
+    <script src="ai-client.js?v=20260830_supreme_v4"></script>
+    <script src="ogp-client.js?v=20260830_supreme_v4"></script>
+    <script src="gdrive-sync.js?v=20260830_supreme_v4"></script>
+    <script src="app.js?v=20260830_supreme_v4"></script>
             
 </body>
 </html>
